@@ -62,7 +62,9 @@ Purchase and quote prompts live in the [server AI modules](server/ai/). The oper
 - [Impact calculations and judge questions](IMPACT.md).
 - [AI use declaration](AI_DECLARATION.md) and [responsible AI notes](RESPONSIBLE_AI.md).
 
-The backup video, screenshots, and full timed rehearsal records are pending.
+Screenshots from the local demo fixture show [remaining portions](docs/submission/screenshots/01-cashier-remaining-portions.png), [the bar handoff alert](docs/submission/screenshots/02-bar-handoff-ped-101.png), [the beef ledger](docs/submission/screenshots/03-beef-ledger.png), [the purchase form](docs/submission/screenshots/04-purchase-form-108-72-bs.png), and [approved supplier orders](docs/submission/screenshots/05-approved-supplier-orders.png).
+
+The backup video and full timed rehearsal records are pending.
 
 ## Project documents
 
