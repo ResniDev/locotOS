@@ -21,7 +21,7 @@
   {"id":"Q-01","language":"es","quote":"Buenas tardes, le aviso que desde hoy el kilo de filete para silpancho está a 56 Bs. Saludos, Frigorífico del Valle","kind":"review","candidates":[{"supplyId":"INS-01","supplierId":"PROV-01","normalizedCost":56000}]},
   {"id":"Q-02","language":"es","quote":"Agrícola Quillacollo: papa a 6 el kilo. Avícola Tunari: huevo a 0.90 por unidad.","kind":"review","candidates":[{"supplyId":"INS-03","supplierId":"PROV-03","normalizedCost":6000},{"supplyId":"INS-04","supplierId":"PROV-04","normalizedCost":900000}]},
   {"id":"Q-03","language":"es","quote":"Proveedor Nuevo vende carne a 56 Bs por kilo","kind":"clarification","candidates":[{"supplyId":"INS-01","supplierId":null}]},
-  {"id":"Q-04","language":"es","quote":"Agrícola Quillacollo: la arroba de papa a 70 Bs","kind":"clarification","candidates":[{"supplyId":"INS-03","localUnit":true,"requiresConfirmation":true}]},
+  {"id":"Q-04","language":"es","quote":"Agrícola Quillacollo: la arroba de papa a 70 Bs","kind":"review","candidates":[{"supplyId":"INS-03","localUnit":true,"requiresConfirmation":true,"normalizedCost":6087}]},
   {"id":"Q-05","language":"es","quote":"Frigorífico del Valle: carne a 5.6 Bs/kg","kind":"review","candidates":[{"supplyId":"INS-01","requiresConfirmation":true}]},
   {"id":"Q-06","language":"en","quote":"Frigorífico del Valle: beef is now 56 Bs per kilogram.","kind":"review","candidates":[{"supplyId":"INS-01","supplierId":"PROV-01","normalizedCost":56000}]}
 ]

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
-import { normalizeQuote } from "../shared/money.js";
+import { isLocalQuoteUnit, localQuoteGrams, normalizeLocalQuote, normalizeQuote, type LocalQuoteUnit } from "../shared/money.js";
 import type { Batch, MenuResponse, PricingResult, PurchaseResult, Role, SavedProposal, TicketStatus } from "../shared/contract.js";
 import { packagingId, products, suppliers, supplies } from "../shared/seed.js";
 import { SupplierOrders } from "./SupplierOrders.js";
@@ -352,7 +352,7 @@ type Summary = {
 type Candidate = {
   supplierId:string|null; supplyId:string|null; supplierMatches:boolean; price:string|null; priceUnit:string|null;
   normalizedCost:number|null; changePct:number|null; sourceSpan:string; effectiveDate:string|null;
-  localUnit:boolean; requiresConfirmation:boolean; affected:{name:string;price:number;beforeCost:number;afterCost:number}[];
+  conversion:{ grams:number;unit:LocalQuoteUnit } | null; requiresPriceConfirmation:boolean; affected:{name:string;price:number;beforeCost:number;afterCost:number}[];
 };
 type Quote = { id:string; supplyId:string; supplierId:string; price:string; unit:string; effectiveAt:string; source:"manual"|"assistant"; unitCost:number };
 
@@ -364,7 +364,7 @@ function Quotes({ summary, refresh, onModelCall }: { summary: Summary; refresh: 
   const [price,setPrice] = useState("");
   const [unit,setUnit] = useState("");
   const [effectiveAt,setDate] = useState(new Date().toLocaleDateString("sv-SE",{ timeZone:"America/La_Paz" }));
-  const [status,setStatus] = useState<"fallback" | "clarification" | "photoSize" | "saved" | "captureError" | "saveError" | "validation" | "forbidden">();
+  const [status,setStatus] = useState<"fallbackEmpty" | "fallback" | "clarification" | "photoSize" | "saved" | "captureError" | "saveError" | "validation" | "forbidden">();
   const reportError = (error:unknown, fallback:"captureError" | "saveError") => setStatus(
     error instanceof RequestError && error.code === "VALIDATION" ? "validation"
     : error instanceof RequestError && error.code === "FORBIDDEN_ROLE" ? "forbidden" : fallback,
@@ -373,14 +373,21 @@ function Quotes({ summary, refresh, onModelCall }: { summary: Summary; refresh: 
   const [note,setNote] = useState("");
   const [photo,setPhoto] = useState<File>();
   const [candidates,setCandidates] = useState<Candidate[]>([]);
+  const [capturedText,setCapturedText] = useState<string>();
   const [source,setSource] = useState<string>();
   const [confirm,setConfirm] = useState(false);
   const supply = summary.inventory.find(s => s.id === supplyId);
   const options = supply?.unit === "g" ? ["Bs/kg","Bs/g"] : supply?.unit === "ml" ? ["Bs/L","Bs/ml"] : ["Bs/unid"];
-  const priceUnit = unit || options[0];
+  if (supply?.unit === "g" && isLocalQuoteUnit(unit)) options.push(unit);
+  const priceUnit = unit ? options.includes(unit) ? unit : "" : options[0];
+  const conversionLabel = (grams:number, localUnit:LocalQuoteUnit) => {
+    const useKilograms = localUnit === "Bs/arroba";
+    const weight = new Intl.NumberFormat(locale).format(useKilograms ? grams / 1000 : grams);
+    return copy.localUnit.replace("{weight}",`${weight} ${useKilograms ? "kg" : "g"}`).replace("{unit}",localUnit.split("/")[1]);
+  };
   const history = useResource<Quote[]>("/quotes?supplyId=" + supplyId);
   let normalized: number | null = null;
-  try { normalized = normalizeQuote(price,priceUnit === "Bs/kg" || priceUnit === "Bs/L" ? 1000 : 1); } catch { /* Draft may be incomplete. */ }
+  try { if (priceUnit) normalized = isLocalQuoteUnit(priceUnit) ? normalizeLocalQuote(price,priceUnit) : normalizeQuote(price,priceUnit === "Bs/kg" || priceUnit === "Bs/L" ? 1000 : 1); } catch { /* Draft may be incomplete. */ }
   return <section id="quotes"><h2>{copy.heading}</h2>
     <details><summary>{copy.capture}</summary>
       <form onSubmit={async e => {
@@ -392,9 +399,25 @@ function Quotes({ summary, refresh, onModelCall }: { summary: Summary; refresh: 
             reader.onload = () => resolve({mediaType:photo.type,data:String(reader.result).split(",")[1]});
             reader.readAsDataURL(photo);
           }) : undefined;
-          const reply = await api<{kind:string;candidates:Candidate[]}>("/quote-capture",image ? {image} : {text:note});
-          setCandidates(reply.candidates); onModelCall();
-          if (reply.kind === "fallback") setStatus("fallback");
+          const reply = await api<{kind:string;candidates:Candidate[];fields?:{supplierId?:string;supplyId?:string;price?:string;priceUnit?:string;effectiveDate?:string}}>("/quote-capture",image ? {image} : {text:note});
+          setCandidates(reply.candidates); setCapturedText(image ? undefined : note); onModelCall();
+          if (reply.kind === "fallback") {
+            const fields = reply.fields;
+            const resolvedSupply = summary.inventory.find(item => item.id === fields?.supplyId);
+            const compatibleSupply = resolvedSupply && (!fields?.supplierId || resolvedSupply.supplierId === fields.supplierId);
+            const hasPrefill = fields?.supplierId || compatibleSupply || fields?.price || fields?.effectiveDate;
+            if (hasPrefill) {
+              setSupplier(fields?.supplierId ?? "");
+              setSupply(compatibleSupply ? resolvedSupply.id : "");
+              setPrice(fields?.price ?? "");
+              setUnit(fields?.priceUnit ?? "");
+              if (fields?.effectiveDate) setDate(fields.effectiveDate);
+              setSource(undefined);
+              setConfirm(false);
+            }
+            setStatus(hasPrefill ? "fallback" : "fallbackEmpty");
+            document.querySelector<HTMLInputElement>("#quote-price")?.focus();
+          }
           if (reply.kind === "clarification") setStatus("clarification");
         } catch (error) { reportError(error,"captureError"); } finally { setBusy(false); }
       }}>
@@ -411,7 +434,7 @@ function Quotes({ summary, refresh, onModelCall }: { summary: Summary; refresh: 
         <blockquote>{candidate.sourceSpan}</blockquote>
         <p>{candidate.supplierMatches ? candidate.supplierId : copy.confirmSupplier}</p>
         {candidate.changePct !== null && <p>{money(candidate.normalizedCost,"exact")}/{copy.baseUnit} · {percent(candidate.changePct / 100)}</p>}
-        {candidate.localUnit && <p>{copy.localUnit}</p>}
+        {candidate.conversion && <p>{conversionLabel(candidate.conversion.grams,candidate.conversion.unit)}</p>}
         <ul>{candidate.affected.map(item=><li key={item.name}>{productName(products.find(p => p.name === item.name)?.id ?? "",item.name)} · {percent((item.price-item.beforeCost) / item.price)} → {percent((item.price-item.afterCost) / item.price)}</li>)}</ul>
         <button type="button" onClick={()=>{
           if (candidate.supplierMatches && candidate.supplierId && candidate.supplyId) { setSupplier(candidate.supplierId); setSupply(candidate.supplyId); }
@@ -421,7 +444,7 @@ function Quotes({ summary, refresh, onModelCall }: { summary: Summary; refresh: 
             else { setUnit(quotedUnit); setPrice(candidate.price ?? ""); }
           } else { setUnit(""); setPrice(""); }
           if (candidate.effectiveDate) setDate(candidate.effectiveDate);
-          setSource(photo ? candidate.sourceSpan : note); setConfirm(candidate.requiresConfirmation || !candidate.supplierMatches);
+          setSource(capturedText ?? candidate.sourceSpan); setConfirm(candidate.requiresPriceConfirmation || !candidate.supplierMatches);
           document.querySelector<HTMLInputElement>("#quote-price")?.focus();
         }}>{copy.review}</button>
       </article>)}
@@ -429,19 +452,31 @@ function Quotes({ summary, refresh, onModelCall }: { summary: Summary; refresh: 
     <form onSubmit={async e => {
       e.preventDefault(); setStatus(undefined); setBusy(true);
       try {
+        const localUnit = isLocalQuoteUnit(priceUnit);
+        if (localUnit && !window.confirm(conversionLabel(localQuoteGrams[priceUnit],priceUnit))) return;
         if (confirm && !window.confirm(copy.confirmation)) return;
-        await api("/quotes",{ supplierId,supplyId,price,unit:priceUnit,effectiveAt,source:source ? "assistant" : "manual",rawText:source });
+        await api("/quotes",{ supplierId,supplyId,price,unit:priceUnit,effectiveAt,source:source ? "assistant" : "manual",rawText:source,
+          conversionConfirmed:localUnit ? true : undefined });
         setStatus("saved"); setSource(undefined); setConfirm(false); await refresh(); await history.refresh();
       }
       catch(err) { reportError(err,"saveError"); } finally { setBusy(false); }
     }}><div className="fields">
       <label>{messages.purchase.supplier}<select value={supplierId} onChange={e => {
-        setSupplier(e.target.value); setSupply(summary.inventory.find(s => s.supplierId === e.target.value)!.id); setUnit("");
-      }}>{summary.suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
-      <label>{messages.purchase.item}<select value={supplyId} onChange={e => { setSupply(e.target.value); setUnit(""); }}>
-        {summary.inventory.filter(s => s.supplierId === supplierId).map(s => <option key={s.id} value={s.id}>{supplyName(s.id,s.name)}</option>)}</select></label>
+        const nextSupplier = e.target.value;
+        setSupplier(nextSupplier);
+        if (supply?.supplierId !== nextSupplier) {
+          setSupply(summary.inventory.find(s => s.supplierId === nextSupplier)?.id ?? "");
+          if (supply) setUnit("");
+          if (isLocalQuoteUnit(unit)) setPrice("");
+        }
+      }}><option value="" disabled>{copy.confirmSupplier}</option>{summary.suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+      <label>{messages.purchase.item}<select value={supplyId} onChange={e => { setSupply(e.target.value);
+        if (supply) setUnit("");
+        if (isLocalQuoteUnit(unit)) setPrice(""); }}>
+        <option value="" disabled>{copy.confirmSupply}</option>
+        {summary.inventory.filter(s => !supplierId || s.supplierId === supplierId).map(s => <option key={s.id} value={s.id}>{supplyName(s.id,s.name)}</option>)}</select></label>
       <label>{copy.price}<input id="quote-price" required type="number" min="0.000001" step="0.000001" value={price} onChange={e => setPrice(e.target.value)}/></label>
-      <label>{copy.unit}<select value={priceUnit} onChange={e => setUnit(e.target.value)}>{options.map(u => <option key={u}>{u}</option>)}</select></label>
+      <label>{copy.unit}<select value={priceUnit} onChange={e => { if (isLocalQuoteUnit(unit)) setPrice(""); setUnit(e.target.value); }}>{!priceUnit && <option value="" disabled>{copy.confirmUnit}</option>}{options.map(u => <option key={u}>{u}</option>)}</select></label>
       <label>{copy.effective}<input required type="date" value={effectiveAt} onChange={e => setDate(e.target.value)}/></label>
     </div>
     {normalized !== null && <p>{money(normalized,"exact")}/{supply?.unit}
@@ -454,7 +489,8 @@ function Quotes({ summary, refresh, onModelCall }: { summary: Summary; refresh: 
       const margin = (cost:number) => percent((current.price-cost) / current.price);
       return <li key={product.id}>{productName(product.id,product.name)} · {margin(current.currentCost)} → {margin(projected)}</li>;
     })}</ul>}
-    <button disabled={busy || normalized === null}>{copy.save}</button></form>
+    {isLocalQuoteUnit(priceUnit) && <p>{conversionLabel(localQuoteGrams[priceUnit],priceUnit)}</p>}
+    <button disabled={busy || normalized === null || !supplierId || !supplyId}>{copy.save}</button></form>
     {status && <p role="status">{copy[status]}</p>}
     <details><summary>{copy.history}</summary>{history.error && <p role="alert">{copy.historyError}</p>}
       <ul>{history.data?.map(q => <li key={q.id}>{new Date(q.effectiveAt).toLocaleDateString(locale,{ timeZone:"UTC" })} · {q.supplierId} · {money(Number(q.price) * 1_000_000,"exact")}/{q.unit.split("/")[1]} · {money(q.unitCost,"exact")}/{supply?.unit} · {copy.source[q.source]}</li>)}</ul></details>
