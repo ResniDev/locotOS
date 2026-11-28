@@ -79,6 +79,6 @@ Assumes **5–10 comparable rushes per week** at 2.06 kg beef per rush, an 8 Bs/
 - **Data.** Demo supplier messages and evaluation prompts are synthetic. Cloud requests send the task text and relevant catalog context. The purchase calculator keeps stock balances and costs local.
 - **Checks.** The server validates model fields and grounded clarification values. The manager reviews quotes and approves proposals. Physical receipt adds stock.
 - **Offline.** Orders, tickets, manual quotes and the purchase form run over the local network. A configured Ollama model can handle purchase requests on the laptop.
-- **Language.** The app offers Spanish and English. The 24 evaluation cases cover both languages.
+- **Language.** The app offers Spanish and English. The 25 evaluation cases cover both languages.
 
 [Provider data disclosure](RESPONSIBLE_AI.md#data-and-provider-access) · [AI use declaration](AI_DECLARATION.md)
