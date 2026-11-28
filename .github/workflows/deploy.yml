@@ -1,0 +1,69 @@
+name: Deploy
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  AWS_REGION: us-east-1
+  DEPLOY_ROLE_ARN: arn:aws:iam::733366527874:role/locotos-github-deploy
+  CFN_ROLE_ARN: arn:aws:iam::733366527874:role/locotos-cloudformation-execution
+
+jobs:
+  deploy:
+    # Only pushes to main that passed CI; pull requests from a fork branch named main also report head_branch main.
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      url: ${{ steps.endpoint.outputs.url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - name: Build and push image
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/locotos:${{ github.event.workflow_run.head_sha }}
+        run: |
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+      - name: Deploy service stack
+        run: |
+          aws cloudformation deploy \
+            --stack-name locotos-service \
+            --template-file deploy/aws/service.yml \
+            --role-arn "$CFN_ROLE_ARN" \
+            --parameter-overrides "Image=$IMAGE" \
+            --no-fail-on-empty-changeset
+      - id: endpoint
+        run: |
+          endpoint=$(aws cloudformation describe-stacks --stack-name locotos-service \
+            --query "Stacks[0].Outputs[?OutputKey=='Endpoint'].OutputValue" --output text)
+          case "$endpoint" in https://*) ;; *) endpoint="https://$endpoint" ;; esac
+          echo "url=$endpoint" >> "$GITHUB_OUTPUT"
+          echo "Deployed ${{ github.event.workflow_run.head_sha }} to $endpoint" >> "$GITHUB_STEP_SUMMARY"
+
+  # Records the deploy under the repository's Environments panel. It holds no AWS credentials.
+  record:
+    needs: deploy
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ needs.deploy.outputs.url }}
+    steps:
+      - run: echo "production is running ${{ github.event.workflow_run.head_sha }}"

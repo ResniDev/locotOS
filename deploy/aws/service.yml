@@ -1,0 +1,41 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: locotOS Hono server on ECS Express Mode, deployed from main by GitHub Actions
+
+Parameters:
+  FoundationStack:
+    Type: String
+    Default: locotos-foundation
+  Image:
+    Type: String
+    Description: Full image URI, tagged with the commit SHA being deployed
+
+Resources:
+  Service:
+    Type: AWS::ECS::ExpressGatewayService
+    Properties:
+      ServiceName: locotos
+      Cluster: { "Fn::ImportValue": !Sub "${FoundationStack}-ClusterName" }
+      InfrastructureRoleArn: { "Fn::ImportValue": !Sub "${FoundationStack}-InfrastructureRoleArn" }
+      ExecutionRoleArn: { "Fn::ImportValue": !Sub "${FoundationStack}-ExecutionRoleArn" }
+      TaskRoleArn: { "Fn::ImportValue": !Sub "${FoundationStack}-TaskRoleArn" }
+      Cpu: "512"
+      Memory: "1024"
+      HealthCheckPath: /
+      # Live updates fan out from an in-process listener set (server/app.ts), so a second task would miss events.
+      ScalingTarget:
+        MinTaskCount: 1
+        MaxTaskCount: 1
+      PrimaryContainer:
+        Image: !Ref Image
+        ContainerPort: 3000
+        Environment:
+          - { Name: PORT, Value: "3000" }
+        Secrets:
+          - Name: LOCOTOS_DATABASE_URL
+            ValueFrom: { "Fn::ImportValue": !Sub "${FoundationStack}-DatabaseUrlSecretArn" }
+          - Name: ANTHROPIC_API_KEY
+            ValueFrom: { "Fn::ImportValue": !Sub "${FoundationStack}-AnthropicKeySecretArn" }
+
+Outputs:
+  Endpoint:
+    Value: !GetAtt Service.Endpoint
