@@ -12,8 +12,14 @@ async function openApp() {
 let app: ReturnType<typeof openApp> | undefined;
 
 export default getRequestListener(async request => {
-  const path = new URL(request.url).pathname;
-  if (request.method === "GET" && (path === "/api/evidence-results" || path === "/evidence/results")) {
+  const url = new URL(request.url);
+  const route = url.searchParams.get("__locotos_route");
+  if (url.pathname === "/api/locotos" && route) {
+    url.pathname = "/api/" + route;
+    url.searchParams.delete("__locotos_route");
+    request = new Request(url, request);
+  }
+  if (request.method === "GET" && ["/api/evidence-results", "/evidence/results"].includes(url.pathname)) {
     return Response.json(null, { headers: { "Cache-Control": "no-store" } });
   }
 

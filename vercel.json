@@ -5,10 +5,11 @@
   "outputDirectory": "dist",
   "regions": ["iad1"],
   "functions": {
-    "api/[...route].ts": { "includeFiles": "supabase/hosted-ca.crt" }
+    "api/locotos.ts": { "includeFiles": "supabase/hosted-ca.crt" }
   },
   "rewrites": [
-    { "source": "/evidence/results", "destination": "/api/evidence-results" },
+    { "source": "/api/:path*", "destination": "/api/locotos?__locotos_route=:path*" },
+    { "source": "/evidence/results", "destination": "/api/locotos?__locotos_route=evidence-results" },
     { "source": "/cashier", "destination": "/index.html" },
     { "source": "/kitchen", "destination": "/index.html" },
     { "source": "/bar", "destination": "/index.html" },
