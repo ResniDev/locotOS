@@ -2,7 +2,7 @@
 
 locotOS is a product plan for Silpanchería El Valle in the Cochabamba 2026 Hackathon. When beef prices rise during lunch service, the cashier needs an accurate total, the kitchen and bar need separate tickets, and the manager needs to know whether the restaurant can afford to serve the same orders again.
 
-**Current status:** planning documents only. Installation and run instructions will accompany the first working version.
+**Current status:** planning documents only. Installation and run instructions will accompany the first working version. Work is tracked by priority and milestone in [the hackathon tracker](https://github.com/ResniDev/locotOS/issues/11).
 
 | Document | What you can find there |
 |---|---|
