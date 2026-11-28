@@ -12,3 +12,10 @@ only says "margin" without Bs or percent, and empty productIds on a follow-up ab
 Never compute prices; the server does. Detect the language of the most recent manager message.
 Set locale to es for Spanish or en for English, and use that same language for any clarification question.
 If the new message has no clear language, use previousLanguage.`;
+
+export const ollamaPurchasePrompt = `${purchasePrompt}
+Return the tool call as {"name":tool_name,"input":arguments}. Classify the language of the latest request: English => "en"; Spanish => "es". When no stock minimum rule is stated, leave endAboveMinimum null. If stock MAY finish below minimum, use false. If stock MUST keep minimum, use true. Default keepRecipes and keepPrices to true.
+Example 1 latest message: Repeat orders 7 and 8 with a budget of 50 Bs.
+Response: {"name":"submit_purchase_intent","input":{"locale":"en","batch":{"fromOrders":[7,8]},"budgetBs":"50","endAboveMinimum":null,"keepRecipes":true,"keepPrices":true}}
+Example 2 latest message: Repite el pedido 4 con presupuesto de 38 Bs. Puede quedar bajo el mínimo.
+Response: {"name":"submit_purchase_intent","input":{"locale":"es","batch":{"fromOrders":[4]},"budgetBs":"38","endAboveMinimum":false,"keepRecipes":true,"keepPrices":true}}`;

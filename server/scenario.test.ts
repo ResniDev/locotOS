@@ -372,6 +372,7 @@ test("provider chain falls back to the local model and then to the form", async 
   vi.stubEnv("ANTHROPIC_API_KEY","fixture-not-a-real-key");
   const fetchReal = globalThis.fetch;
   const providers: string[] = [];
+  const localRequests: { think:boolean; format:object; options:{temperature:number}; messages:{content:string}[] }[] = [];
   let localAvailable = true;
   const spy = vi.spyOn(globalThis,"fetch").mockImplementation(async (input,init) => {
     const url = new URL(String(input));
@@ -382,9 +383,12 @@ test("provider chain falls back to the local model and then to the form", async 
     if (url.host === "127.0.0.1:11434") {
       providers.push("ollama");
       if (!localAvailable) throw new Error("Local service stopped");
+      const request = JSON.parse(String(init?.body)) as (typeof localRequests)[number];
+      localRequests.push(request);
+      const firstTurn = localRequests.length === 1;
       return Response.json({message:{content:JSON.stringify({name:"submit_purchase_intent",input:{
-        locale:"en",batch:{items:[{productId:"PROD-04",qty:6,mode:"table"}]},budgetBs:"80",
-        endAboveMinimum:false,keepRecipes:true,keepPrices:true,
+        locale:"es",batch:firstTurn ? {items:[{productId:"PROD-04",qty:6,mode:"table"}]} : null,budgetBs:firstTurn ? "80" : "110",
+        endAboveMinimum:firstTurn ? false : null,keepRecipes:true,keepPrices:true,
       }})},prompt_eval_count:10,eval_count:14});
     }
     return fetchReal(input,init);
@@ -393,18 +397,24 @@ test("provider chain falls back to the local model and then to the form", async 
     const app = createApp(db);
     const login = await app.request("/api/session",{method:"POST",body:JSON.stringify({role:"manager",pin:demoPins.manager})});
     const cookie = login.headers.get("set-cookie")!.split(";")[0];
-    const send = async (conversationId?:string) => (await app.request("/api/assistant/messages",{
-      method:"POST",headers:{cookie},body:JSON.stringify({text:"Six juices for table service with 80 Bs. Stock can finish below minimum.",conversationId}),
+    const requestText = "Six juices for table service with 80 Bs. Stock can finish below minimum.";
+    const send = async (text:string, conversationId?:string) => (await app.request("/api/assistant/messages",{
+      method:"POST",headers:{cookie},body:JSON.stringify({text,conversationId}),
     })).json();
     const connectivity = async () => (await app.request("/api/connectivity",{headers:{cookie}})).json();
     expect(await connectivity()).toEqual({providers:["claude","ollama"],cloud:"unknown",local:"unknown"});
-    const local = await send();
-    expect(local).toMatchObject({kind:"result",provider:"ollama",result:{total:0}});
+    const local = await send(requestText);
+    expect(local).toMatchObject({kind:"result",provider:"ollama",language:"en",result:{total:0}});
+    expect(localRequests[0]).toMatchObject({think:false,format:expect.any(Object),options:{temperature:0}});
+    expect(localRequests[0].messages[1].content).not.toContain('"previousLanguage"');
+    expect(localRequests[0].messages[1].content).toContain(`Latest manager message: ${requestText}`);
+    expect(await send("110 Bs",local.conversationId)).toMatchObject({kind:"result",language:"en",fields:{budgetBs:"110",endAboveMinimum:false}});
+    expect(localRequests[1].messages[1].content).toContain('"previousLanguage":"en"');
     expect(await connectivity()).toMatchObject({cloud:"unreachable",local:"reachable"});
     localAvailable = false;
-    expect(await send(local.conversationId)).toMatchObject({kind:"fallback",method:"form",fields:{budgetBs:"80",endAboveMinimum:false}});
+    expect(await send(requestText,local.conversationId)).toMatchObject({kind:"fallback",method:"form",fields:{budgetBs:"110",endAboveMinimum:false}});
     expect(await connectivity()).toMatchObject({cloud:"unreachable",local:"unreachable"});
-    expect(providers).toEqual(["claude","ollama","claude","ollama"]);
+    expect(providers).toEqual(["claude","ollama","claude","ollama","claude","ollama"]);
   } finally {
     spy.mockRestore();
     vi.unstubAllEnvs();

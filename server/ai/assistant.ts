@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { detectAll } from "tinyld";
 import { z } from "zod";
 import { assistantRequest, line, mode, pricingTarget, purchaseRequest, type Batch, type PricingResult } from "../../shared/contract.js";
 import { formatters } from "../../shared/display.js";
@@ -7,7 +8,7 @@ import type { PurchaseResult } from "../../shared/contract.js";
 import type { Store } from "../store.js";
 import { batchFromOrders, calculatePurchase, requirements } from "../purchase.js";
 import { pricingScenarios } from "../pricing.js";
-import { purchasePrompt } from "./prompts/purchase.js";
+import { ollamaPurchasePrompt, purchasePrompt } from "./prompts/purchase.js";
 
 const locale = z.enum(["es","en"]);
 const intent = z.object({
@@ -67,12 +68,12 @@ export async function claude(prompt: string, context: unknown, definitions:ToolD
   return { call:blocks.length === 1 ? blocks[0] : null, provider:"claude",model,inputTokens:usage.input_tokens,outputTokens:usage.output_tokens };
 }
 
-export async function ollama(prompt: string, context: unknown, schema: object = z.toJSONSchema(call), image?:Image): Promise<ProviderResult> {
+export async function ollama(prompt: string, context: unknown, schema: object = z.toJSONSchema(call), image?:Image, options?:{think:false}): Promise<ProviderResult> {
   const model = (image && process.env.OLLAMA_VISION_MODEL) || process.env.OLLAMA_MODEL || "qwen2.5:7b-instruct";
   const response = await fetch("http://127.0.0.1:11434/api/chat",{
     method:"POST",headers:{"content-type":"application/json"},signal:AbortSignal.timeout(20000),
-    body:JSON.stringify({model,stream:false,format:schema,options:{temperature:0},
-      messages:[{role:"system",content:prompt},{role:"user",content:JSON.stringify(context),images:image ? [image.data] : undefined}]}),
+    body:JSON.stringify({model,stream:false,format:schema,think:options?.think,options:{temperature:0},
+      messages:[{role:"system",content:prompt},{role:"user",content:typeof context === "string" ? context : JSON.stringify(context),images:image ? [image.data] : undefined}]}),
   });
   if (!response.ok) throw new Error("Ollama request failed");
   const data = z.object({message:z.object({content:z.string()}),prompt_eval_count:z.number().optional(),eval_count:z.number().optional()}).parse(await response.json());
@@ -144,6 +145,14 @@ export function configuredProviders() {
   return (process.env.AI_PROVIDERS ?? (process.env.ANTHROPIC_API_KEY ? "claude" : "none")).split(",").map(name=>name.trim());
 }
 
+function detectManagerLanguage(text:string) {
+  const words = text.replace(/\bbs\b/giu,"").match(/\p{L}+/gu);
+  if (!words || words.length < 2) return undefined;
+  const [best,next] = detectAll(words.join(" "),{only:["es","en"]});
+  if (!best || best.accuracy < 0.1 || best.accuracy - (next?.accuracy ?? 0) < 0.075) return undefined;
+  if (best.lang === "es" || best.lang === "en") return best.lang;
+}
+
 export function createAssistant(db: Store, override?: Provider) {
   const conversations = new Map<string,Conversation>();
   const configured = configuredProviders();
@@ -180,8 +189,19 @@ export function createAssistant(db: Store, override?: Provider) {
       for (const provider of providers) {
         for (let attempt=0; attempt<2; attempt++) {
           start = performance.now();
-          try { metrics = await provider(purchasePrompt,context); }
-          catch { await log({call:null,provider:provider.name,model:provider === claude ? process.env.ANTHROPIC_MODEL ?? "claude-haiku-5-5" : process.env.OLLAMA_MODEL ?? "qwen2.5:7b-instruct",inputTokens:0,outputTokens:0},start,"provider_error"); break; }
+          try {
+            if (provider === ollama) {
+              const {orders,products,confirmed,previousLanguage,pricingProducts,historicalOrderNumbers,today,messages} = context;
+              const modelContext = JSON.stringify({
+                orders,products,confirmed,
+                previousLanguage:matched ? previousLanguage : undefined,
+                pricingProducts,historicalOrderNumbers,today,earlierMessages:messages.slice(0,-1),
+              });
+              metrics = await ollama(ollamaPurchasePrompt,`Context: ${modelContext}\nLatest manager message: ${text}`,undefined,undefined,{think:false});
+            } else {
+              metrics = await provider(purchasePrompt,context);
+            }
+          } catch { await log({call:null,provider:provider.name,model:provider === claude ? process.env.ANTHROPIC_MODEL ?? "claude-haiku-5-5" : process.env.OLLAMA_MODEL ?? "qwen2.5:7b-instruct",inputTokens:0,outputTokens:0},start,"provider_error"); break; }
           const parsed = call.safeParse(metrics.call);
           if (parsed.success) { output = parsed.data; break; }
           await log(metrics,start,"schema_failure");
@@ -192,7 +212,9 @@ export function createAssistant(db: Store, override?: Provider) {
         await log(undefined,start,"fallback");
         return reply("fallback",questions[current.language].fallback,{method:"form"});
       }
-      current.language = output.input.locale;
+      current.language = metrics?.provider === "ollama"
+        ? detectManagerLanguage(text) ?? (matched ? current.language : output.input.locale)
+        : output.input.locale;
       const words = questions[current.language];
       const askBatch = batchQuestion(current.language,orders.map(order => order.number).sort((a,b) => a-b));
       const provider = metrics!.provider;
@@ -204,7 +226,7 @@ export function createAssistant(db: Store, override?: Provider) {
         const safe = grounded(output.input.question,current.messages);
         await log(metrics,start,safe ? "clarification" : "grounding_fail");
         const field = output.input.missingFields[0];
-        return reply("clarification",safe ? output.input.question : field === "batch" ? askBatch : words[field],{provider,missingFields:output.input.missingFields});
+        return reply("clarification",safe && current.language === output.input.locale ? output.input.question : field === "batch" ? askBatch : words[field],{provider,missingFields:output.input.missingFields});
       }
       if (output.name === "submit_pricing_intent") {
         const { target,maxIncreaseBs } = output.input;
