@@ -47,4 +47,13 @@ Run each case twice on the demo devices. Record the local date, commit and any w
 - A later Chrome rehearsal on the same machine used the LAN address over HTTP. The browser lost PED-101's committed response, then recovered the same sale after reload. The second cashier saw the stock change. After the server restarted, the kitchen's stale banner cleared and the signed-in station advanced the saved ticket.
 - Another Chrome run reopened the approved checkpoint. The two supplier cards showed 90.72 Bs and 18.00 Bs, the copy action worked while the browser was offline, and the WhatsApp action was disabled. The sent mark survived reload on that browser. The manager recorded receipt and verified 2,060 g of beef and 3,000 g of oranges on hand.
 - The browser check was repeated with an isolated Postgres database. A second manager session saw the first session's supplier sent mark. Copying still worked offline, receipt reconciled all 13 supplies, and recorded revenue remained 504 Bs. On native Postgres, two independent runtime connections raced for the last 140 g of beef. One sale committed and one returned a shortage, leaving one movement and a reconciled balance of 0 g.
+- 2026-11-28, fresh clone of `b05ce00` from the published assignment branch. On the same Windows laptop, `npm run setup` installed dependencies and initialized SQLite. npm warned that Vitest excludes the installed Node 25 release. `npm run demo` built and started on a separate port with automatic LAN address selection. The five documented routes returned the app and manager sign-in succeeded. This check covered setup and startup on one machine. The full scenario and second-machine setup remain pending.
 - Both full runs on the demo devices and the venue network check are pending.
+
+## Timed runs and judge questions
+
+For each full run, record the date, commit, driver, narrator, devices, network, elapsed time, and any checkpoint used. The target is 2:50 and the limit is 3:00. Log the two runs separately.
+
+Draw five questions at random per developer from the [judge question bank](IMPACT.md#judge-questions). Record the question numbers and elapsed seconds for each developer. The target is under 30 seconds per answer.
+
+Both timed runs and both judge rehearsals are pending.

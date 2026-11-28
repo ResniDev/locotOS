@@ -1,6 +1,6 @@
 # locotOS
 
-locotOS is a local restaurant operations prototype for Silpanchería El Valle in the Cochabamba 2026 Hackathon. When beef prices rise during lunch service, the cashier needs an accurate total, the kitchen and bar need separate tickets, and the manager needs to know whether the restaurant can afford to serve the same orders again.
+locotOS is a local restaurant operations prototype for Silpanchería El Valle in the Cochabamba 2026 Hackathon. When beef prices rise during lunch service, the cashier needs an accurate total, the kitchen and bar need separate tickets, and the manager needs to know whether the restaurant can afford to serve the same orders again. The app connects these four roles through a TypeScript and React interface, a Hono server, and a local SQLite or Postgres database.
 
 Work is tracked by priority and milestone in [the hackathon tracker](https://github.com/ResniDev/locotOS/issues/11).
 
@@ -52,6 +52,18 @@ The following supplier message is synthetic and can be pasted into quote capture
 
 Run the [golden set](evals/cases/golden.json) with `npm run eval -- --provider=ollama --model=qwen2.5:7b-instruct`. For Claude, use `--provider=claude` and supply the model's published `--input-per-million`, `--output-per-million`, `--pricing-source`, and `--pricing-date`. Results are written to `evals/results/`. Provider measurements and human timing depend on the demo environment. [AI use declaration](AI_DECLARATION.md) · [Responsible AI](RESPONSIBLE_AI.md)
 
+Purchase and quote prompts live in the [server AI modules](server/ai/). The operational seed and official orders come from the organizer's data pack. The quoted demo message and evaluation cases are synthetic. [Data sources and conventions](CONTEXT.md#sources-and-assumptions) · [Evaluation evidence and pending measurements](RESPONSIBLE_AI.md#evidence)
+
+## Hackathon submission
+
+- [Five-slide deck](SLIDES.md). Present or export the Markdown with Marp.
+- [Three-minute demo script and freeze checklist](DEMO_SCRIPT.md).
+- [Demo checkpoints and rehearsal log](REHEARSAL.md).
+- [Impact calculations and judge questions](IMPACT.md).
+- [AI use declaration](AI_DECLARATION.md) and [responsible AI notes](RESPONSIBLE_AI.md).
+
+The backup video, screenshots, and full timed rehearsal records are pending.
+
 ## Project documents
 
 | Document | What you can find there |
@@ -61,6 +73,4 @@ Run the [golden set](evals/cases/golden.json) with `npm run eval -- --provider=o
 | [Features](FEATURES.md) | The planned MVP and the checks that define success |
 | [Design ideas](IDEAS.md) | Astra discussion notes, scope decisions, and experiments worth revisiting |
 | [Best practices](BEST_PRACTICES.md) | Order integrity, local operation, AI evaluation, and demo rehearsal |
-| [Demo script](DEMO_SCRIPT.md) | Timed narration, failure fallbacks, and the submission checklist |
-| [Impact](IMPACT.md) | Scenario figures, viability assumptions, and questions for the pitch |
 | [Agent instructions](AGENTS.md) | How to choose a source, edit the right file, and verify a change |

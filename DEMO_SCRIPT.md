@@ -44,7 +44,7 @@ If the run is ahead of schedule, show the two supplier messages after approval. 
 
 ## 2:35–2:50 · Impact and evidence
 
-Driver: Show slide 4. Keep the evidence page ready for questions.
+Driver: Show slide 4 of the [pitch deck](SLIDES.md). Keep the evidence page ready for questions.
 
 Narrator: “Con estos mismos pedidos y precios de venta, la subida de la carne reduce la contribución en dieciséis con cuarenta y ocho bolivianos. Es una cifra del escenario, no un ahorro medido. Las pruebas automáticas comparan el cálculo del asistente y del formulario con un modelo simulado; la evaluación con modelos reales y los tiempos humanos siguen pendientes.”
 
@@ -56,7 +56,8 @@ The following are pending until the team records evidence. Re-read the organizer
 
 - [ ] A person other than the setup author verifies the README commands from a fresh clone, preferably on a second machine.
 - [ ] Run the full demo twice on the intended devices in at most 3:00; log durations and results in [REHEARSAL.md](REHEARSAL.md). Test the venue network.
-- [ ] Prepare at most five slides: problem; solution and architecture; measured AI comparison; impact and viability; responsible AI and bonus. Label assumptions and pending measurements.
+- [x] Prepare the [five-slide deck](SLIDES.md). The AI comparison labels live provider and human measurements as pending.
+- [ ] Rehearse judge questions. Each developer draws five at random from the [question bank](IMPACT.md#judge-questions) and answers each within 30 seconds. Record the outcomes in [REHEARSAL.md](REHEARSAL.md).
 - [ ] Record a clean backup run, keep a local copy and upload it. Capture screenshots of each beat. Link the video and screenshots from the README once they exist.
 - [ ] Verify the README covers setup, demo, data sources and synthetic data, prompts and configuration, declaration, responsible AI, impact, rehearsal and evaluation results. Check the [AI declaration](AI_DECLARATION.md).
 - [ ] Pack the charged laptop, charger and power strip; test the hotspot.
