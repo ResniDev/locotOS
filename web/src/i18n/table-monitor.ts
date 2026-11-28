@@ -9,6 +9,7 @@ export const tableMonitorMessages = {
     calibrate: "Capture empty reference",
     calibrated: "Empty reference captured",
     needsReference: "Capture an empty reference before monitoring.",
+    badReference: "Reference unusable for these tables. Check the view and lighting, then capture it again:",
     cameraError: "Camera unavailable. Use a secure context (localhost or HTTPS) and allow camera access.",
     disconnected: "Camera stopped. Table states are unknown.",
     serviceError:
@@ -49,6 +50,7 @@ export const tableMonitorMessages = {
     calibrate: "Capturar referencia vacía",
     calibrated: "Referencia vacía capturada",
     needsReference: "Captura una referencia vacía antes de monitorear.",
+    badReference: "La referencia no sirve para estas mesas. Revisa la vista y la iluminación y vuelve a capturarla:",
     cameraError:
       "Cámara no disponible. Usa un contexto seguro (localhost o HTTPS) y permite el acceso a la cámara.",
     disconnected: "La cámara se detuvo. El estado de las mesas es desconocido.",

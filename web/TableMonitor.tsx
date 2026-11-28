@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { detectTables, type Zone } from "../shared/table-vision.js";
+import { prepareTableDetector, type Zone } from "../shared/table-vision.js";
 import { useI18n } from "./src/i18n/index.js";
 import { tableMonitorMessages } from "./src/i18n/table-monitor.js";
 import "./table-monitor.css";
@@ -92,7 +92,7 @@ export default function TableMonitor() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const demoCanvas = useRef<HTMLCanvasElement>(null);
   const stream = useRef<MediaStream | null>(null);
-  const reference = useRef<Uint8ClampedArray | null>(null);
+  const detector = useRef<((frame: Uint8ClampedArray) => Record<string, State>) | null>(null);
   const generation = useRef(0);
   const [publisherId] = useState(
     () =>
@@ -100,6 +100,9 @@ export default function TableMonitor() {
   );
   const [mode, setMode] = useState<Mode>("stopped");
   const [zones, setZones] = useState<Zone[]>(loadZones);
+  const zonesRef = useRef(zones);
+  zonesRef.current = zones;
+  const [badReference, setBadReference] = useState<string[]>([]);
   const [selected, setSelected] = useState(0);
   const drag = useRef<{ x: number; y: number } | null>(null);
   const [ready, setReady] = useState(false);
@@ -139,7 +142,8 @@ export default function TableMonitor() {
       }).catch(() => {});
     previous?.getTracks().forEach((track) => track.stop());
     if (video.current) video.current.srcObject = null;
-    reference.current = null;
+    detector.current = null;
+    setBadReference([]);
     setReady(false);
     setMode("stopped");
     setDetected({});
@@ -210,16 +214,26 @@ export default function TableMonitor() {
       });
       if (!response.ok) throw new Error("service unavailable");
       const data: Snapshot = await response.json();
-      if (request !== generation.current) return;
+      if (request !== generation.current || zonesRef.current !== zones) return;
       setSnapshot(data);
       setServiceError(false);
       setDemoOccupied(new Set());
-      reference.current = synthetic(zones, new Set()).data;
-      setReady(true);
+      const frame = synthetic(zones, new Set()).data;
+      if (!setReference(frame)) return;
       setMode("demo");
     } catch {
       if (request === generation.current) setServiceError(true);
     }
+  };
+  const setReference = (frame: Uint8ClampedArray) => {
+    const prepared = prepareTableDetector(frame, width, height, zones);
+    const check = prepared(frame);
+    const bad = zones.filter((zone) => check[zone.id] !== "empty").map((zone) => zone.id);
+    setBadReference(bad);
+    if (bad.length) { detector.current = null; setReady(false); return false; }
+    detector.current = prepared;
+    setReady(true);
+    return true;
   };
   const capture = () => {
     const v = video.current;
@@ -227,8 +241,7 @@ export default function TableMonitor() {
     const ctx = c?.getContext("2d", { willReadFrequently: true });
     if (!v || !ctx || v.readyState < 2 || !v.videoWidth) return;
     ctx.drawImage(v, 0, 0, width, height);
-    reference.current = ctx.getImageData(0, 0, width, height).data;
-    setReady(true);
+    setReference(ctx.getImageData(0, 0, width, height).data);
   };
   useEffect(() => {
     if (mode === "stopped") return;
@@ -265,7 +278,7 @@ export default function TableMonitor() {
           if (active) setSnapshot(null);
           return;
         }
-        if (frame && reference.current) states = detectTables(reference.current, frame, width, height, zones);
+        if (frame && detector.current) states = detector.current(frame);
         if (active) setDetected(states);
         const response = await fetch("/api/table-monitor/observations", {
           method: "POST",
@@ -401,6 +414,7 @@ export default function TableMonitor() {
       {error && <p role="alert">{t[error]}</p>}
       {serviceError && <p role="alert">{t.serviceError}</p>}
       {!valid && <p role="alert">{t.invalid}</p>}
+      {badReference.length > 0 && <p role="alert">{t.badReference} {badReference.join(", ")}</p>}
       <div
         className="table-monitor-preview"
         aria-label={t.source}

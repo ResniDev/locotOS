@@ -1,6 +1,6 @@
 import { arch, cpus, platform, release } from "node:os";
 import { performance } from "node:perf_hooks";
-import { detectTables, type Zone } from "../shared/table-vision.js";
+import { detectTables, prepareTableDetector, type Zone } from "../shared/table-vision.js";
 
 const width = 320;
 const height = 180;
@@ -35,28 +35,36 @@ const frames = Array.from({ length: 6 }, (_, index) => {
   return frame;
 });
 
+const streaming = prepareTableDetector(reference, width, height, zones);
+const oneShot = (frame: Uint8ClampedArray) => detectTables(reference, frame, width, height, zones);
 for (const [index, frame] of frames.entries()) {
-  const result = detectTables(reference, frame, width, height, zones);
-  if (zones.some(({ id }, i) => result[id] !== ((i + index) % 3 === 0 ? "occupied" : "empty"))) {
+  const result = streaming(frame);
+  const comparison = oneShot(frame);
+  if (zones.some(({ id }, i) => result[id] !== comparison[id] ||
+      result[id] !== ((i + index) % 3 === 0 ? "occupied" : "empty"))) {
     throw new Error(`Unexpected occupancy readings for benchmark frame ${index + 1}`);
   }
 }
 
 const warmup = 150;
 const iterations = 1_000;
-for (let i = 0; i < warmup; i++) detectTables(reference, frames[i % frames.length], width, height, zones);
-const timings: number[] = [];
-for (let i = 0; i < iterations; i++) {
-  const start = performance.now();
-  detectTables(reference, frames[i % frames.length], width, height, zones);
-  timings.push(performance.now() - start);
+function measure(label: string, detect: typeof streaming) {
+  for (let i = 0; i < warmup; i++) detect(frames[i % frames.length]);
+  const timings: number[] = [];
+  for (let i = 0; i < iterations; i++) {
+    const start = performance.now();
+    detect(frames[i % frames.length]);
+    timings.push(performance.now() - start);
+  }
+  timings.sort((a, b) => a - b);
+  const middle = Math.floor(timings.length / 2);
+  const median = timings.length % 2 === 0 ? (timings[middle - 1] + timings[middle]) / 2 : timings[middle];
+  const p95 = timings[Math.ceil(timings.length * 0.95) - 1];
+  console.log(`${label} | Median ${median.toFixed(3)} ms | p95 ${p95.toFixed(3)} ms`);
 }
-timings.sort((a, b) => a - b);
-const middle = Math.floor(timings.length / 2);
-const median = timings.length % 2 === 0 ? (timings[middle - 1] + timings[middle]) / 2 : timings[middle];
-const p95 = timings[Math.ceil(timings.length * 0.95) - 1];
 
 console.log(`${width}x${height} RGBA, ${zones.length} zones, ${frames.length} synthetic frames`);
-console.log(`${iterations} measured calls after ${warmup} warmup calls`);
+console.log(`${iterations} measured calls after ${warmup} warmup calls per mode`);
 console.log(`${cpus()[0]?.model ?? "Unknown CPU"} | ${platform()} ${release()} ${arch()} | Node ${process.versions.node} (V8 ${process.versions.v8})`);
-console.log(`Median ${median.toFixed(3)} ms | p95 ${p95.toFixed(3)} ms`);
+measure("Streaming, calibration reused", streaming);
+measure("One-shot, calibration included", oneShot);

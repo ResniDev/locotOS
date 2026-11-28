@@ -21,13 +21,17 @@ REPO = Path(__file__).resolve().parents[1]
 def write_video(path):
     width, height = 160, 120
     empty = bytes([146]) * (width * height)
+    # Start with just the first seat zone underexposed, then reveal the empty room.
+    obscured = bytearray(empty)
+    for y in range(8, 56):
+        obscured[y * width + 6 : y * width + 74] = bytes([16]) * 68
     occupied = bytearray(empty)
     for y in range(20, 44):
         occupied[y * width + 18 : y * width + 63] = bytes([58]) * 45
     chroma = bytes([128]) * (width * height // 2)
     with path.open("wb") as video:
         video.write(b"YUV4MPEG2 W160 H120 F5:1 Ip A1:1 C420jpeg\n")
-        for luminance, frame_count in ((empty, 60), (occupied, 620)):
+        for luminance, frame_count in ((obscured, 40), (empty, 60), (occupied, 620)):
             frame = b"FRAME\n" + luminance + chroma
             for _ in range(frame_count):
                 video.write(frame)
@@ -128,7 +132,21 @@ def check_camera(browser, base):
     cashier = sign_in("cashier", "1001")
     manager.get_by_role("button", name="Start camera").click()
     manager.wait_for_function("document.querySelector('video')?.currentTime > 0.2")
-    manager.get_by_role("button", name="Capture empty reference").click()
+    capture = manager.get_by_role("button", name="Capture empty reference")
+    capture.click()
+    warning = manager.get_by_role("alert").filter(has_text="mesa-1")
+    expect(warning).to_be_visible(timeout=3000)
+    expect(warning).not_to_contain_text("mesa-2")
+    expect(capture).to_be_enabled()
+    manager.wait_for_function("""() => {
+      const video = document.querySelector("video");
+      const ctx = document.createElement("canvas").getContext("2d");
+      ctx.drawImage(video, 0, 0, 160, 120);
+      return ctx.getImageData(30, 32, 1, 1).data[0] > 100;
+    }""", timeout=15000)
+    capture.click()
+    expect(warning).to_have_count(0)
+    print("PASS underexposed seat identified and recalibrated without restarting the camera", flush=True)
     expect(table).to_contain_text("Empty", timeout=10_000)
     expect(table).to_contain_text("Occupied", timeout=22_000)
     second_table = manager.locator(".table-monitor-list li").filter(has_text="mesa-2")

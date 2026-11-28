@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { detectTables, type Zone } from "../shared/table-vision.js";
+import { detectTables, prepareTableDetector, type Zone } from "../shared/table-vision.js";
 
 const width = 100;
 const height = 80;
@@ -79,4 +79,27 @@ test("a camera shift that changes much of the background leaves both zones unkno
     return [shade, shade, shade, 255];
   });
   expect(detectTables(view(0), view(5), width, height, zones)).toEqual(unknown);
+});
+
+test("the prepared detector reuses its calibration across valid and malformed frames", () => {
+  const calibration = reference.slice();
+  const tableZones = zones.map(zone => ({ ...zone }));
+  const detect = prepareTableDetector(calibration, width, height, tableZones);
+  const occupied = pixels((x, y) => x >= 14 && x < 30 && y >= 24 && y < 48
+    ? [40, 150, 180, 255] : room(x, y));
+  calibration.fill(0);
+  tableZones[0].x = 0.5;
+  tableZones[0].id = "renamed";
+  for (const frame of [reference, occupied, new Uint8ClampedArray(0), occupied, reference]) {
+    expect(detect(frame)).toEqual(detectTables(reference, frame, width, height, zones));
+  }
+});
+
+test("a malformed calibration and duplicate IDs remain unknown", () => {
+  expect(prepareTableDetector(reference, -1, height, zones)(reference)).toEqual(unknown);
+  expect(prepareTableDetector(reference.slice(4), width, height, zones)(reference)).toEqual(unknown);
+  const duplicates = [zones[0], { ...zones[1], id: zones[0].id }];
+  expect(prepareTableDetector(reference, width, height, duplicates)(reference)).toEqual({
+    "table-a": "unknown",
+  });
 });
