@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import * as contract from "../shared/contract.js";
-import { createApp, demoPins } from "./app.js";
+import { createApp } from "./app.js";
 import { openDatabase } from "./db.js";
 
 type Example = { method:"GET"|"POST"; path:string; role:contract.Role; request?:unknown; status:number; response:unknown };
@@ -36,8 +36,8 @@ export async function collectExamples() {
   const db = openDatabase(":memory:");
   const app = createApp(db);
   const cookies = new Map<contract.Role,string>();
-  for (const [role,pin] of Object.entries(demoPins) as [contract.Role,string][]) {
-    const response = await app.request("/api/session",{ method:"POST",body:JSON.stringify({ role,pin }) });
+  for (const role of contract.role.options) {
+    const response = await app.request("/api/session",{ method:"POST",body:JSON.stringify({ role }) });
     cookies.set(role,response.headers.get("set-cookie")!.split(";")[0]);
   }
   const examples: Record<string,Example> = {};

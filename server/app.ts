@@ -15,7 +15,6 @@ import { createQuoteCapture } from "./ai/quotes.js";
 import { configuredProviders, createAssistant, type ProviderResult } from "./ai/assistant.js";
 import { confirmationRequest, createTableMonitor, monitorSource, observationRequest, salesTableNumber } from "./table-monitor.js";
 
-export const demoPins = { cashier: "1001", kitchen: "1002", bar: "1003", manager: "1004" };
 const demoSessionSeconds = 12 * 60 * 60;
 const sessionHash = (token: string) => createHash("sha256").update(token).digest("hex");
 type Code = z.infer<typeof contract.errorEnvelope>["error"]["code"];
@@ -71,10 +70,11 @@ export function createApp(
   });
 
   app.post("/api/session", async c => {
-    const { role, pin } = contract.signIn.parse(await json(c.req));
-    if (demoPins[role] !== pin) throw new ApiError(401,"UNAUTHENTICATED","Incorrect demo PIN");
+    const { role } = contract.signIn.parse(await json(c.req));
+    const previous = getCookie(c,"locotos");
+    if (previous && await findSession.get(sessionHash(previous),new Date().toISOString()) === role) return c.json({ role });
     const session = randomUUID();
-    await replaceSession.immediate(getCookie(c,"locotos"),session,role);
+    await replaceSession.immediate(previous,session,role);
     setCookie(c,"locotos",session,{ httpOnly:true, secure:secureSessionCookie, sameSite:"Strict", path:"/", maxAge:demoSessionSeconds });
     return c.json({ role });
   });

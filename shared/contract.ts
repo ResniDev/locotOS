@@ -13,7 +13,7 @@ export const event = z.object({
   type: z.enum(["sale.accepted","sale.delivered","ticket.updated","stock.changed","quote.applied","proposal.updated"]),
   stateVersion: z.int().nonnegative(), refId: z.string(),
 });
-export const signIn = z.object({ role, pin: z.string().regex(/^\d{4}$/) });
+export const signIn = z.object({ role });
 export const line = z.object({ productId: z.string().min(1), qty: z.int().min(1).max(500) });
 export const saleRequest = z.object({
   idempotencyKey: z.string().min(1).max(128), mode, table: z.int().min(1).max(20).optional(), lines: z.array(line).min(1).max(100),

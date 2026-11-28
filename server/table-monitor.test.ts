@@ -1,8 +1,9 @@
+import type { Role } from "../shared/contract.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
-import { createApp, demoPins } from "./app.js";
+import { createApp } from "./app.js";
 import { openDatabase } from "./db.js";
 import { openEmbeddedPostgres } from "./postgres.js";
 import { createTableMonitor } from "./table-monitor.js";
@@ -64,8 +65,8 @@ test("authorized stations share observations, exclude competing publishers and l
   const db = openDatabase(":memory:");
   try {
     const app = createApp(db);
-    const signIn = async (role: keyof typeof demoPins) => {
-      const session = await app.request("/api/session", { method: "POST", body: JSON.stringify({ role, pin: demoPins[role] }) });
+    const signIn = async (role: Role) => {
+      const session = await app.request("/api/session", { method: "POST", body: JSON.stringify({ role }) });
       expect(session.status).toBe(200);
       return session.headers.get("set-cookie")!.split(";")[0];
     };
@@ -100,8 +101,8 @@ test.each(["SQLite", "Postgres"])("%s suppresses reminders for accepted and deli
     const app = createApp("store" in database ? database.store : database);
     const start = new Date("2026-11-28T12:00:00.000Z").getTime();
     vi.setSystemTime(start);
-    const signIn = async (role: keyof typeof demoPins) => {
-      const response = await app.request("/api/session", { method: "POST", body: JSON.stringify({ role, pin: demoPins[role] }) });
+    const signIn = async (role: Role) => {
+      const response = await app.request("/api/session", { method: "POST", body: JSON.stringify({ role }) });
       return response.headers.get("set-cookie")!.split(";")[0];
     };
     const manager = await signIn("manager");

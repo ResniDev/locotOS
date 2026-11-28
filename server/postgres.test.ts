@@ -5,9 +5,9 @@ import { once } from "node:events";
 import { serve } from "@hono/node-server";
 import { PGlite } from "@electric-sql/pglite";
 import { expect, test } from "vitest";
-import { createApp, demoPins } from "./app.js";
+import { createApp } from "./app.js";
 import { openEmbeddedPostgres } from "./postgres.js";
-import { ledgerResponse, menuResponse, purchaseResult, saleResponse, savedProposal, ticketList, type Role } from "../shared/contract.js";
+import { role as stationRole, ledgerResponse, menuResponse, purchaseResult, saleResponse, savedProposal, ticketList, type Role } from "../shared/contract.js";
 
 test("Postgres stores the official scenario atomically under the restricted runtime role", async () => {
   const directory = await mkdtemp(join(tmpdir(), "locotos-postgres-test-"));
@@ -39,7 +39,7 @@ test("Postgres stores the official scenario atomically under the restricted runt
   const cookies = new Map<Role,string>();
   const signIn = async (role: Role) => {
     const res = await fetch(base + "/session",{
-      method:"POST",headers:{ "content-type":"application/json" },body:JSON.stringify({ role,pin:demoPins[role] }),
+      method:"POST",headers:{ "content-type":"application/json" },body:JSON.stringify({ role }),
     });
     expect(res.status).toBe(200);
     await res.body?.cancel();
@@ -56,7 +56,7 @@ test("Postgres stores the official scenario atomically under the restricted runt
   };
   try {
     await expect(openEmbeddedPostgres(path)).rejects.toMatchObject({ code:"ELOCKED" });
-    for (const role of Object.keys(demoPins) as Role[]) cookies.set(role,await signIn(role));
+    for (const role of stationRole.options) cookies.set(role,await signIn(role));
     const otherCashier = await signIn("cashier");
     const fixture = JSON.parse(await readFile(new URL("../shared/examples/scenario.expected.json",import.meta.url),"utf8"));
     const menu = async () => menuResponse.parse((await request("/menu","cashier",undefined,otherCashier)).data);

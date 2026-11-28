@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createApp, demoPins } from "./app.js";
+import { createApp } from "./app.js";
 import { openDatabase } from "./db.js";
-import { menuResponse, savedProposal } from "../shared/contract.js";
+import { role as stationRole, menuResponse, savedProposal } from "../shared/contract.js";
 import { formatBs, normalizeQuote } from "../shared/money.js";
 import { grounded, type ProviderResult } from "./ai/assistant.js";
 import type { Role } from "../shared/contract.js";
@@ -34,8 +34,8 @@ beforeEach(async () => {
     };
     server = serve({ fetch:createApp(db,provider).fetch, hostname:"127.0.0.1", port:0 },({port}) => resolve(`http://127.0.0.1:${port}/api`));
   });
-  cookies = Object.fromEntries(await Promise.all(Object.entries(demoPins).map(async ([role,pin]) => {
-    const response = await fetch(root+"/session",{method:"POST",body:JSON.stringify({role,pin})});
+  cookies = Object.fromEntries(await Promise.all(stationRole.options.map(async (role) => {
+    const response = await fetch(root+"/session",{method:"POST",body:JSON.stringify({role})});
     expect(response.status).toBe(200);
     return [role,response.headers.get("set-cookie")!.split(";")[0]];
   })));
@@ -69,7 +69,7 @@ test("demo sessions and role guards survive reopening the database", async () =>
     expect((await app.request("/api/tickets?station=kitchen",{ headers:credential })).status).toBe(403);
 
     const rotation = await app.request("/api/session",{
-      method:"POST", headers:credential, body:JSON.stringify({ role:"manager",pin:demoPins.manager }),
+      method:"POST", headers:credential, body:JSON.stringify({ role:"manager" }),
     });
     expect(rotation.status).toBe(200);
     expect((await app.request("/api/session",{ headers:credential })).status).toBe(401);
@@ -395,7 +395,7 @@ test("provider chain falls back to the local model and then to the form", async 
   });
   try {
     const app = createApp(db);
-    const login = await app.request("/api/session",{method:"POST",body:JSON.stringify({role:"manager",pin:demoPins.manager})});
+    const login = await app.request("/api/session",{method:"POST",body:JSON.stringify({role:"manager"})});
     const cookie = login.headers.get("set-cookie")!.split(";")[0];
     const requestText = "Six juices for table service with 80 Bs. Stock can finish below minimum.";
     const send = async (text:string, conversationId?:string) => (await app.request("/api/assistant/messages",{
@@ -435,7 +435,7 @@ test("OpenAI tool calls drive the assistant and record the request it was sent",
   });
   try {
     const app = createApp(db);
-    const login = await app.request("/api/session",{method:"POST",body:JSON.stringify({role:"manager",pin:demoPins.manager})});
+    const login = await app.request("/api/session",{method:"POST",body:JSON.stringify({role:"manager"})});
     const cookie = login.headers.get("set-cookie")!.split(";")[0];
     const reply = await (await app.request("/api/assistant/messages",{
       method:"POST",headers:{cookie},body:JSON.stringify({text:"Six juices for table service with 80 Bs. Stock can finish below minimum."}),

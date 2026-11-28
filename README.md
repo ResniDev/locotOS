@@ -15,13 +15,15 @@ npm run demo
 
 Connect each device to the server's network and scan its role's QR code from the demo terminal or the manager's **Conectar dispositivos** section. You can also open the URL under the QR code. Use `http://localhost:3000` on the server laptop. If the server advertises the wrong interface, set `LOCOTOS_LAN_IP` to the server's IPv4 address on the demo network before running `npm run demo`.
 
-| View | Route | Demo-only PIN |
-|---|---|---|
-| Cashier | `/cashier` | 1001 |
-| Kitchen | `/kitchen` | 1002 |
-| Bar | `/bar` | 1003 |
-| Manager | `/manager` | 1004 |
-| Evaluation | `/evidence` | — |
+Anyone with access to the app can open a station, including Manager. Selecting a station starts its role session automatically.
+
+| View | Route |
+|---|---|
+| Cashier | `/cashier` |
+| Kitchen | `/kitchen` |
+| Bar | `/bar` |
+| Manager | `/manager` |
+| Evaluation | `/evidence` |
 
 Sales and stock persist in `data/locotos.sqlite`. To start another rehearsal from the opening snapshot, stop the server and run `npm run demo:reset -- --yes`. The reset rebuilds every table, so run it after pulling a schema change. To verify the build, run `npm run typecheck`, `npm test`, and `npm run build`. The [API examples](shared/examples/api/) are checked against the schemas in `shared/contract.ts`. When an example response changes, regenerate it with `npm run examples`.
 

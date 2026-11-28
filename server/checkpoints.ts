@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { z } from "zod";
 import * as contract from "../shared/contract.js";
-import { createApp, demoPins } from "./app.js";
+import { createApp } from "./app.js";
 import type { Db } from "./db.js";
 import type { Store } from "./store.js";
 
@@ -18,7 +18,7 @@ export async function restoreCheckpoint(db: Db | Store, checkpoint: Checkpoint) 
   const cookies = new Map<contract.Role, string>();
   async function post(role: contract.Role, path: string, body: unknown) {
     if (!cookies.has(role)) {
-      const session = await app.request("/api/session", { method: "POST", body: JSON.stringify({ role, pin: demoPins[role] }) });
+      const session = await app.request("/api/session", { method: "POST", body: JSON.stringify({ role }) });
       const cookie = session.headers.get("set-cookie");
       if (!session.ok || !cookie) throw new Error(`Could not sign in as ${role}`);
       cookies.set(role, cookie.split(";")[0]);
