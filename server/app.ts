@@ -109,7 +109,7 @@ export function createApp(
     return {
       ...(sale as object),
       lines: await db.prepare("SELECT productId,qty,price,cost FROM sale_lines WHERE saleNumber=? ORDER BY id").all(number),
-      tickets: await db.prepare("SELECT id,station,status FROM tickets WHERE saleNumber=? ORDER BY id").all(number),
+      tickets: await db.prepare("SELECT id,station,status,readyAt FROM tickets WHERE saleNumber=? ORDER BY id").all(number),
     };
   })();
 
@@ -185,7 +185,14 @@ export function createApp(
     requireRole(c.get("role"),"kitchen","bar","manager");
     if (c.get("role") !== "manager" && c.get("role") !== station) throw new ApiError(403,"FORBIDDEN_STATION","Choose your station");
     return c.json(await db.transaction(async () => {
-      const tickets = await db.prepare<[string], { saleNumber:number }>(`SELECT t.*,s.mode,s.tableNumber AS "table" FROM tickets t JOIN sales s ON s.number=t.saleNumber WHERE t.station=? AND s.deliveredAt IS NULL ORDER BY t.id`).all(station);
+      const tickets = await db.prepare<[string], { saleNumber:number }>(`
+        SELECT t.*,s.mode,s.tableNumber AS "table",peer.readyAt AS peerReadyAt
+        FROM tickets t
+        JOIN sales s ON s.number=t.saleNumber
+        LEFT JOIN tickets peer ON peer.saleNumber=t.saleNumber AND peer.station<>t.station AND peer.status='ready'
+        WHERE t.station=? AND s.deliveredAt IS NULL
+        ORDER BY CASE WHEN t.status<>'ready' AND peer.readyAt IS NOT NULL THEN 0 ELSE 1 END, t.id
+      `).all(station);
       return Promise.all(tickets.map(async ticket => ({ ...ticket, lines: await db.prepare("SELECT sl.qty,p.name FROM sale_lines sl JOIN products p ON p.id=sl.productId WHERE sl.saleNumber=? AND p.station=? ORDER BY sl.id").all(ticket.saleNumber,station) })));
     })());
   });

@@ -14,7 +14,11 @@ A manager selects and reviews a draft quote. For an unfamiliar unit, the manager
 
 ## Evidence
 
-The [golden set](evals/cases/golden.json) covers Spanish and English purchase interpretation and quote capture. Integration tests exercise calculator parity, grounding, fallback, and approval against the same scenario. Live provider accuracy, human timings, and local model performance are pending measurement.
+The [golden set](evals/cases/golden.json) covers Spanish and English purchase interpretation and quote capture. Integration tests exercise calculator parity, grounding, fallback, and approval against the same scenario.
+
+On 2026-11-28, warmed Ollama `qwen2.5:3b` passed five targeted purchase cases through local HTTP using disposable SQLite data. P-01 and P-03 both matched the manual form at 108.72 Bs, with a 28.72 Bs shortfall at an 80 Bs budget. P-04 and P-16 asked about the missing stock minimum policy and showed both costs in the request language. P-02 kept the batch and policy, raised the budget to 110 Bs, and matched the form with 1.28 Bs left. Stock stayed unchanged. Individual turns took about 6–14 seconds on the test laptop. The full golden-set run, cloud comparison, and timed operator trials are pending.
+
+A local Chrome check also completed the two-turn manager flow in both languages. The assistant clarified the minimum policy first, then returned a feasible 108.72 Bs purchase with 1.28 Bs left. The four assistant turns took 6.6–9.5 seconds each.
 
 | Exercise | Traditional rule | Form | Assistant |
 |---|---|---|---|

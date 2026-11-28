@@ -1,6 +1,6 @@
 # locotOS
 
-locotOS is a local restaurant operations prototype for Silpanchería El Valle in the Cochabamba 2026 Hackathon. When beef prices rise during lunch service, the cashier needs an accurate total, the kitchen and bar need separate tickets, and the manager needs to know whether the restaurant can afford to serve the same orders again.
+locotOS is a local restaurant operations prototype for Silpanchería El Valle in the Cochabamba 2026 Hackathon. When beef prices rise during lunch service, the cashier needs an accurate total, the kitchen and bar need separate tickets, and the manager needs to know whether the restaurant can afford to serve the same orders again. The app connects these four roles through a TypeScript and React interface, a Hono server, and a local SQLite or Postgres database.
 
 Work is tracked by priority and milestone in [the hackathon tracker](https://github.com/ResniDev/locotOS/issues/11).
 
@@ -52,11 +52,37 @@ The server runs as a single task because live updates fan out from an in-process
 
 Without a model, the manual purchase and quote forms are available. Set `ANTHROPIC_API_KEY` in the server environment to enable Claude. Set `ANTHROPIC_MODEL` to override the configured model. The purchase assistant can also use a running Ollama instance at `127.0.0.1:11434`. Set `AI_PROVIDERS=claude,ollama` for cloud followed by local fallback, and `OLLAMA_MODEL` to select an installed model. The default local model is `qwen2.5:7b-instruct`.
 
+For the local purchase demo, install and warm up `qwen2.5:3b` shortly before starting locotOS. The first load can take longer than the assistant's response deadline on a CPU-only laptop.
+
+```powershell
+ollama pull qwen2.5:3b
+ollama run qwen2.5:3b "Reply with OK."
+$env:AI_PROVIDERS = "ollama"
+$env:OLLAMA_MODEL = "qwen2.5:3b"
+npm run demo
+```
+
+In Bash, launch with `AI_PROVIDERS=ollama OLLAMA_MODEL=qwen2.5:3b npm run demo` after warming up the model. Ollama on the demo laptop serves the local app. The Vercel preview needs its own cloud provider configuration.
+
 The following supplier message is synthetic and can be pasted into quote capture for the demo.
 
 > Buenas tardes, le aviso que desde hoy el kilo de filete para silpancho está a 56 Bs. Saludos, Frigorífico del Valle
 
 Run the [golden set](evals/cases/golden.json) with `npm run eval -- --provider=ollama --model=qwen2.5:7b-instruct`. For Claude, use `--provider=claude` and supply the model's published `--input-per-million`, `--output-per-million`, `--pricing-source`, and `--pricing-date`. Results are written to `evals/results/`. Provider measurements and human timing depend on the demo environment. [AI use declaration](AI_DECLARATION.md) · [Responsible AI](RESPONSIBLE_AI.md)
+
+Purchase and quote prompts live in the [server AI modules](server/ai/). The operational seed and official orders come from the organizer's data pack. The quoted demo message and evaluation cases are synthetic. [Data sources and conventions](CONTEXT.md#sources-and-assumptions) · [Evaluation evidence and pending measurements](RESPONSIBLE_AI.md#evidence)
+
+## Hackathon submission
+
+- [Five-slide deck](SLIDES.md). Present or export the Markdown with Marp.
+- [Three-minute demo script and freeze checklist](DEMO_SCRIPT.md).
+- [Demo checkpoints and rehearsal log](REHEARSAL.md).
+- [Impact calculations and judge questions](IMPACT.md).
+- [AI use declaration](AI_DECLARATION.md) and [responsible AI notes](RESPONSIBLE_AI.md).
+
+Screenshots from the local demo fixture show [the beef quote and projected margins](docs/submission/screenshots/00-opening-beef-quote.png), [remaining portions](docs/submission/screenshots/01-cashier-remaining-portions.png), [the bar handoff alert](docs/submission/screenshots/02-bar-handoff-ped-101.png), [the beef ledger](docs/submission/screenshots/03-beef-ledger.png), [the purchase form](docs/submission/screenshots/04-purchase-form-108-72-bs.png), and [approved supplier orders](docs/submission/screenshots/05-approved-supplier-orders.png).
+
+The backup video and full timed rehearsal records are pending.
 
 ## Project documents
 
@@ -67,6 +93,4 @@ Run the [golden set](evals/cases/golden.json) with `npm run eval -- --provider=o
 | [Features](FEATURES.md) | The planned MVP and the checks that define success |
 | [Design ideas](IDEAS.md) | Astra discussion notes, scope decisions, and experiments worth revisiting |
 | [Best practices](BEST_PRACTICES.md) | Order integrity, local operation, AI evaluation, and demo rehearsal |
-| [Demo script](DEMO_SCRIPT.md) | Timed narration, failure fallbacks, and the submission checklist |
-| [Impact](IMPACT.md) | Scenario figures, viability assumptions, and questions for the pitch |
 | [Agent instructions](AGENTS.md) | How to choose a source, edit the right file, and verify a change |

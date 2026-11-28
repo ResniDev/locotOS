@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
+import { detectAll } from "tinyld";
 import { z } from "zod";
 import { assistantRequest, line, mode, pricingTarget, purchaseRequest, type Batch, type PricingResult } from "../../shared/contract.js";
-import { formatBs } from "../../shared/money.js";
+import { formatters } from "../../shared/display.js";
 import { products, supplies } from "../../shared/seed.js";
 import type { PurchaseResult } from "../../shared/contract.js";
 import type { Store } from "../store.js";
 import { batchFromOrders, calculatePurchase, requirements } from "../purchase.js";
 import { pricingScenarios } from "../pricing.js";
-import { purchasePrompt } from "./prompts/purchase.js";
+import { ollamaPurchasePrompt, purchasePrompt } from "./prompts/purchase.js";
 
 const locale = z.enum(["es","en"]);
 const intent = z.object({
@@ -67,12 +68,12 @@ export async function claude(prompt: string, context: unknown, definitions:ToolD
   return { call:blocks.length === 1 ? blocks[0] : null, provider:"claude",model,inputTokens:usage.input_tokens,outputTokens:usage.output_tokens };
 }
 
-export async function ollama(prompt: string, context: unknown, schema: object = z.toJSONSchema(call), image?:Image): Promise<ProviderResult> {
+export async function ollama(prompt: string, context: unknown, schema: object = z.toJSONSchema(call), image?:Image, options?:{think:false}): Promise<ProviderResult> {
   const model = (image && process.env.OLLAMA_VISION_MODEL) || process.env.OLLAMA_MODEL || "qwen2.5:7b-instruct";
   const response = await fetch("http://127.0.0.1:11434/api/chat",{
     method:"POST",headers:{"content-type":"application/json"},signal:AbortSignal.timeout(20000),
-    body:JSON.stringify({model,stream:false,format:schema,options:{temperature:0},
-      messages:[{role:"system",content:prompt},{role:"user",content:JSON.stringify(context),images:image ? [image.data] : undefined}]}),
+    body:JSON.stringify({model,stream:false,format:schema,think:options?.think,options:{temperature:0},
+      messages:[{role:"system",content:prompt},{role:"user",content:typeof context === "string" ? context : JSON.stringify(context),images:image ? [image.data] : undefined}]}),
   });
   if (!response.ok) throw new Error("Ollama request failed");
   const data = z.object({message:z.object({content:z.string()}),prompt_eval_count:z.number().optional(),eval_count:z.number().optional()}).parse(await response.json());
@@ -103,43 +104,53 @@ export function batchQuestion(language:"es"|"en", liveOrders:number[]) {
 
 export function explainResult(language:"es"|"en", result:PurchaseResult, orderNumbers:number[] | null) {
   const es = language === "es";
+  const { money, quantity } = formatters[language];
   const buy = result.requirements.filter(line => line.toBuy).map(line => {
     const supply = supplies.find(s => s.id === line.supplyId)!;
-    return `${line.toBuy} ${supply.unit} ${es ? "de" : "of"} ${supply.name}`;
+    return `${quantity(line.toBuy)} ${supply.unit} ${es ? "de" : "of"} ${supply.name}`;
   });
   const what = orderNumbers ? (es ? `repetir los pedidos ${list(orderNumbers,"y")}` : `repeat orders ${list(orderNumbers,"and")}`) : (es ? "este lote" : "this batch");
   if (result.total === null) return es ? `Falta una cotización para ${what}. Registra el precio antes de calcular.` : `A quote is missing for ${what}. Record the price before calculating.`;
   if (!buy.length) return es ? `El inventario ya cubre ${what}.` : `Current stock already covers ${what}.`;
-  const cost = es ? `Para ${what} faltan ${list(buy,"y")}: ${formatBs(result.total)} Bs.` : `To ${what} you need ${list(buy,"and")}: ${formatBs(result.total)} Bs.`;
+  const cost = es ? `Para ${what} faltan ${list(buy,"y")}: ${money(result.total)}.` : `To ${what} you need ${list(buy,"and")}: ${money(result.total)}.`;
   if (result.budget === null) return cost;
-  if (result.shortfall !== null) return cost + (es ? ` Con ${formatBs(result.budget)} Bs faltan ${formatBs(result.shortfall)} Bs. ¿Puedes aumentar el presupuesto o reducir el lote?` :
-    ` With ${formatBs(result.budget)} Bs the budget is short by ${formatBs(result.shortfall)} Bs. Can you raise it or reduce the batch?`);
-  return cost + (es ? ` Con ${formatBs(result.budget)} Bs quedan ${formatBs(result.remaining!)} Bs.` : ` With ${formatBs(result.budget)} Bs, ${formatBs(result.remaining!)} Bs remain.`);
+  if (result.shortfall !== null) return cost + (es ? ` Con ${money(result.budget)} faltan ${money(result.shortfall)}. ¿Puedes aumentar el presupuesto o reducir el lote?` :
+    ` With ${money(result.budget)} the budget is short by ${money(result.shortfall)}. Can you raise it or reduce the batch?`);
+  return cost + (es ? ` Con ${money(result.budget)} quedan ${money(result.remaining!)}.` : ` With ${money(result.budget)}, ${money(result.remaining!)} remain.`);
 }
 
-const percent = (tenths:number) => `${(tenths / 10).toFixed(1)}%`;
 const dishName = (id:string) => products.find(p => p.id === id)!.name;
 
 export function pricingQuestion(language:"es"|"en", keepBs:PricingResult, keepPct:PricingResult) {
+  const { money, percent } = formatters[language];
   const options = keepBs.rows.map((row,i) => language === "es"
-    ? `${dishName(row.productId)}: ${formatBs(row.previousContribution)} Bs por plato (precio ${formatBs(row.price)} Bs) o ${percent(row.previousMarginTenthsPct)} (precio ${formatBs(keepPct.rows[i].price)} Bs)`
-    : `${dishName(row.productId)}: ${formatBs(row.previousContribution)} Bs per dish (price ${formatBs(row.price)} Bs) or ${percent(row.previousMarginTenthsPct)} (price ${formatBs(keepPct.rows[i].price)} Bs)`);
+    ? `${dishName(row.productId)}: ${money(row.previousContribution)} por plato (precio ${money(row.price)}) o ${percent(row.previousMarginTenthsPct / 1000)} (precio ${money(keepPct.rows[i].price)})`
+    : `${dishName(row.productId)}: ${money(row.previousContribution)} per dish (price ${money(row.price)}) or ${percent(row.previousMarginTenthsPct / 1000)} (price ${money(keepPct.rows[i].price)})`);
   return (language === "es" ? "¿Quieres mantener los mismos Bs por plato o el mismo porcentaje? " : "Do you want to keep the same Bs per dish or the same percentage? ") + options.join("; ") + ".";
 }
 
 export function explainPricing(language:"es"|"en", result:PricingResult) {
   const es = language === "es";
+  const { money } = formatters[language];
   const goal = result.target === "keepContributionBs" ? (es ? "Para mantener los mismos Bs por plato" : "To keep the same Bs per dish")
     : result.target === "keepMarginPct" ? (es ? "Para mantener el mismo porcentaje de margen" : "To keep the same margin percentage")
-    : (es ? `Subiendo como máximo ${formatBs(result.rows[0].price - result.rows[0].currentPrice)} Bs` : `Raising by at most ${formatBs(result.rows[0].price - result.rows[0].currentPrice)} Bs`);
-  const prices = result.rows.map(row => `${dishName(row.productId)} ${formatBs(row.price)} Bs (${formatBs(row.roundedPrice)} Bs ${es ? "redondeado" : "rounded"})`).join("; ");
+    : (es ? `Subiendo como máximo ${money(result.rows[0].price - result.rows[0].currentPrice)}` : `Raising by at most ${money(result.rows[0].price - result.rows[0].currentPrice)}`);
+  const prices = result.rows.map(row => `${dishName(row.productId)} ${money(row.price)} (${money(row.roundedPrice)} ${es ? "redondeado" : "rounded"})`).join("; ");
   return es
-    ? `${goal}: ${prices}. Con los platos vendidos hoy se recuperan ${formatBs(result.recovery)} Bs de los ${formatBs(result.batchLoss)} Bs perdidos en el lote. Los precios del menú no cambian.`
-    : `${goal}: ${prices}. With the dishes sold today this recovers ${formatBs(result.recovery)} Bs of the ${formatBs(result.batchLoss)} Bs lost on the batch. Menu prices are unchanged.`;
+    ? `${goal}: ${prices}. Con los platos vendidos hoy se recuperan ${money(result.recovery)} de los ${money(result.batchLoss)} perdidos en el lote. Los precios del menú no cambian.`
+    : `${goal}: ${prices}. With the dishes sold today this recovers ${money(result.recovery)} of the ${money(result.batchLoss)} lost on the batch. Menu prices are unchanged.`;
 }
 
 export function configuredProviders() {
   return (process.env.AI_PROVIDERS ?? (process.env.ANTHROPIC_API_KEY ? "claude" : "none")).split(",").map(name=>name.trim());
+}
+
+function detectManagerLanguage(text:string) {
+  const words = text.replace(/\bbs\b/giu,"").match(/\p{L}+/gu);
+  if (!words || words.length < 2) return undefined;
+  const [best,next] = detectAll(words.join(" "),{only:["es","en"]});
+  if (!best || best.accuracy < 0.1 || best.accuracy - (next?.accuracy ?? 0) < 0.075) return undefined;
+  if (best.lang === "es" || best.lang === "en") return best.lang;
 }
 
 export function createAssistant(db: Store, override?: Provider) {
@@ -170,7 +181,7 @@ export function createAssistant(db: Store, override?: Provider) {
           ...order, lines:await db.prepare("SELECT productId,qty FROM sale_lines WHERE saleNumber=? ORDER BY id").all(order.number),
         })));
       })();
-      const context = { messages:current.messages, confirmed:current.fields, pricingProducts:current.pricing, products:products.map(({id,name})=>({id,name})), orders,
+      const context = { messages:current.messages, previousLanguage:current.language, confirmed:current.fields, pricingProducts:current.pricing, products:products.map(({id,name})=>({id,name})), orders,
         historicalOrderNumbers:[98,99,100], today:new Date().toLocaleDateString("sv-SE",{timeZone:"America/La_Paz"}) };
       let output:ToolCall | undefined;
       let metrics:ProviderResult | undefined;
@@ -178,8 +189,19 @@ export function createAssistant(db: Store, override?: Provider) {
       for (const provider of providers) {
         for (let attempt=0; attempt<2; attempt++) {
           start = performance.now();
-          try { metrics = await provider(purchasePrompt,context); }
-          catch { await log({call:null,provider:provider.name,model:provider === claude ? process.env.ANTHROPIC_MODEL ?? "claude-haiku-5-5" : process.env.OLLAMA_MODEL ?? "qwen2.5:7b-instruct",inputTokens:0,outputTokens:0},start,"provider_error"); break; }
+          try {
+            if (provider === ollama) {
+              const {orders,products,confirmed,previousLanguage,pricingProducts,historicalOrderNumbers,today,messages} = context;
+              const modelContext = JSON.stringify({
+                orders,products,confirmed,
+                previousLanguage:matched ? previousLanguage : undefined,
+                pricingProducts,historicalOrderNumbers,today,earlierMessages:messages.slice(0,-1),
+              });
+              metrics = await ollama(ollamaPurchasePrompt,`Context: ${modelContext}\nLatest manager message: ${text}`,undefined,undefined,{think:false});
+            } else {
+              metrics = await provider(purchasePrompt,context);
+            }
+          } catch { await log({call:null,provider:provider.name,model:provider === claude ? process.env.ANTHROPIC_MODEL ?? "claude-haiku-5-5" : process.env.OLLAMA_MODEL ?? "qwen2.5:7b-instruct",inputTokens:0,outputTokens:0},start,"provider_error"); break; }
           const parsed = call.safeParse(metrics.call);
           if (parsed.success) { output = parsed.data; break; }
           await log(metrics,start,"schema_failure");
@@ -190,7 +212,9 @@ export function createAssistant(db: Store, override?: Provider) {
         await log(undefined,start,"fallback");
         return reply("fallback",questions[current.language].fallback,{method:"form"});
       }
-      current.language = output.input.locale;
+      current.language = metrics?.provider === "ollama"
+        ? detectManagerLanguage(text) ?? (matched ? current.language : output.input.locale)
+        : output.input.locale;
       const words = questions[current.language];
       const askBatch = batchQuestion(current.language,orders.map(order => order.number).sort((a,b) => a-b));
       const provider = metrics!.provider;
@@ -202,7 +226,7 @@ export function createAssistant(db: Store, override?: Provider) {
         const safe = grounded(output.input.question,current.messages);
         await log(metrics,start,safe ? "clarification" : "grounding_fail");
         const field = output.input.missingFields[0];
-        return reply("clarification",safe ? output.input.question : field === "batch" ? askBatch : words[field],{provider,missingFields:output.input.missingFields});
+        return reply("clarification",safe && current.language === output.input.locale ? output.input.question : field === "batch" ? askBatch : words[field],{provider,missingFields:output.input.missingFields});
       }
       if (output.name === "submit_pricing_intent") {
         const { target,maxIncreaseBs } = output.input;
@@ -254,7 +278,7 @@ export function createAssistant(db: Store, override?: Provider) {
         const costs = await db.transaction(async () => Promise.all([false,true].map(async endAboveMinimum =>
           (await calculatePurchase(db,{batch:fields.batch!,budgetBs:fields.budgetBs,endAboveMinimum})).total,
         )))();
-        const display = (cost:number|null) => cost === null ? "—" : formatBs(cost) + " Bs";
+        const display = (cost:number|null) => cost === null ? "—" : formatters[current.language].money(cost);
         const text = current.language === "es" ? `Puede quedar bajo el mínimo: ${display(costs[0])}. Mantener el mínimo: ${display(costs[1])}.` :
           `May finish below minimum: ${display(costs[0])}. Must keep minimum: ${display(costs[1])}.`;
         await log(metrics,start,"clarification");

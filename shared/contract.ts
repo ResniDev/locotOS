@@ -65,7 +65,7 @@ export const saleResponse = z.object({
   number:z.int().min(101),mode,table:z.int().positive().nullable(),total:z.int().nonnegative(),cost:z.int().nonnegative(),
   stateVersion:z.int().nonnegative(),at:z.iso.datetime(),status:orderStatus,
   lines:z.array(line.extend({price:z.int().nonnegative(),cost:z.int().nonnegative()})),
-  tickets:z.array(z.object({id:z.int().positive(),station,status:ticketStatus})),
+  tickets:z.array(z.object({id:z.int().positive(),station,status:ticketStatus,readyAt:z.iso.datetime().nullable().optional()})),
 });
 export const pricingTarget = z.enum(["keepContributionBs","keepMarginPct","maxIncreaseBs"]);
 export const pricingRequest = z.object({
@@ -95,6 +95,7 @@ export type MenuResponse = z.infer<typeof menuResponse>;
 export const ticketList = z.array(z.strictObject({
   id:z.int().positive(), saleNumber:z.int().min(101), station, status:ticketStatus, mode, table:z.int().min(1).max(20).nullable(),
   pendingAt:z.iso.datetime(), inPreparationAt:z.iso.datetime().nullable(), readyAt:z.iso.datetime().nullable(),
+  peerReadyAt:z.iso.datetime().nullable().optional(),
   lines:z.array(z.strictObject({ qty:z.int().positive(), name:z.string() })),
 }));
 export const transitionResponse = z.strictObject({ id:z.int().positive(), status:ticketStatus });
