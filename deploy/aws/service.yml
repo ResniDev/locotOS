@@ -33,8 +33,8 @@ Resources:
         Secrets:
           - Name: LOCOTOS_DATABASE_URL
             ValueFrom: { "Fn::ImportValue": !Sub "${FoundationStack}-DatabaseUrlSecretArn" }
-          - Name: ANTHROPIC_API_KEY
-            ValueFrom: { "Fn::ImportValue": !Sub "${FoundationStack}-AnthropicKeySecretArn" }
+          - Name: OPENAI_API_KEY
+            ValueFrom: { "Fn::ImportValue": !Sub "${FoundationStack}-OpenAiKeySecretArn" }
 
 Outputs:
   Endpoint:

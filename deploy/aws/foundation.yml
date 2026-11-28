@@ -41,13 +41,13 @@ Resources:
       Description: Supabase session-pooler URI for the login that inherits locotos_server
       SecretString: replace-in-console
 
-  AnthropicKeySecret:
+  OpenAiKeySecret:
     Type: AWS::SecretsManager::Secret
     UpdateReplacePolicy: Retain
     DeletionPolicy: Retain
     Properties:
-      Name: locotos/anthropic-api-key
-      Description: Anthropic API key for the purchase and quote assistant
+      Name: locotos/openai-api-key
+      Description: OpenAI API key for the purchase and quote assistant
       SecretString: replace-in-console
 
   ExecutionRole:
@@ -70,7 +70,7 @@ Resources:
             Statement:
               - Effect: Allow
                 Action: secretsmanager:GetSecretValue
-                Resource: [!Ref DatabaseUrlSecret, !Ref AnthropicKeySecret]
+                Resource: [!Ref DatabaseUrlSecret, !Ref OpenAiKeySecret]
 
   # The app calls no AWS APIs; the task role exists so the task gets no broader one by default.
   TaskRole:
@@ -202,10 +202,10 @@ Outputs:
     Value: !Ref DatabaseUrlSecret
     Export:
       Name: !Sub ${AWS::StackName}-DatabaseUrlSecretArn
-  AnthropicKeySecretArn:
-    Value: !Ref AnthropicKeySecret
+  OpenAiKeySecretArn:
+    Value: !Ref OpenAiKeySecret
     Export:
-      Name: !Sub ${AWS::StackName}-AnthropicKeySecretArn
+      Name: !Sub ${AWS::StackName}-OpenAiKeySecretArn
   ExecutionRoleArn:
     Value: !GetAtt ExecutionRole.Arn
     Export:
