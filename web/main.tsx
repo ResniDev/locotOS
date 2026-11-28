@@ -196,6 +196,12 @@ function Cashier() {
   }
   const updateQty = (id:string, amount:number) => setQty(previous => ({ ...previous,[id]:amount }));
   const openOrders = orders.data?.filter(order => order.status !== "delivered");
+  // Only kitchen dishes compete for the same supplies; drinks draw from their own stock.
+  const alternatives = data?.products.filter(p => p.station === "kitchen" && p.availability[mode].portions > 0).map(p => {
+    const { portions } = p.availability[mode];
+    const [one,many] = copy.dishes.get(p.id) ?? [productName(p.id,p.name),productName(p.id,p.name)];
+    return `${quantity(portions)} ${portions === 1 ? one : many}`;
+  });
   return <section className="cashier-workspace"><div className="page-heading">
     <h1>{copy.heading}</h1><a className="cart-jump info-chip" href="#order-summary">{copy.cart} ↓</a>
     </div>{stale && <p className="notice" role="status">{copy.offline}</p>}{error && <p className="notice" role="alert">{copy.menuError}</p>}
@@ -210,6 +216,7 @@ function Cashier() {
         {data && <span className="info-chip">{messages.shell.menuItems(quantity(data.products.length))}</span>}
       </div>
       {data && <p className="muted menu-note">{copy.availability}</p>}
+      {alternatives && alternatives.length > 0 && <p className="menu-note">{copy.alternatives(alternatives)}</p>}
       <ul className="rows menu-list">{data?.products.map(p => {
         const { portions, limitingSupplyId, onHand } = p.availability[mode];
         const supply = supplyById(limitingSupplyId);
@@ -335,12 +342,12 @@ function Station({ station }: { station:"kitchen"|"bar" }) {
 type Supply = { id:string; name:string; unit:string; supplierId:string; unitCost:number|null; onHand:number; minimum:number };
 type Summary = {
   live:{ orderCount:number; revenue:number; contribution:number };
-  inventory:(Supply & { reconciled:boolean })[]; suppliers:{ id:string; name:string }[];
+  inventory:(Supply & { reconciled:boolean; batchCoverage:number|null })[]; suppliers:{ id:string; name:string }[];
   margins:{ id:string; name:string; price:number; previousCost:number; currentCost:number }[];
   historicalOrders:{ id:string; mode:string }[];
   sales:(TimedSale & { number:number; total:number; cost:number })[];
   productsSold:{ productId:string; qty:number }[];
-  batchCost:number; previousBatchCost:number; packagingCost:number; batchCoverage:number|null;
+  batchCost:number; previousBatchCost:number; packagingCost:number;
 };
 type Candidate = {
   supplierId:string|null; supplyId:string|null; supplierMatches:boolean; price:string|null; priceUnit:string|null;
@@ -763,15 +770,15 @@ function Manager() {
     </li>)}</ul>
     {data.productsSold.length > 0 && <ul className="chip-group sold-items" aria-label={copy.sold}>{data.productsSold.map(p => <li className="info-chip" key={p.productId}>{quantity(p.qty)} × {productName(p.productId,data.margins.find(m => m.id === p.productId)?.name ?? p.productId)}</li>)}</ul>}
     <details><summary>{copy.history}</summary><p>{copy.historyNote}</p><ul>{data.historicalOrders.map(o => <li key={o.id}>{o.id} · {copy.delivered}</li>)}</ul></details></section>
-    <section id="inventory"><h2>{copy.inventory}</h2>{data.batchCoverage !== null && <p>{copy.coverage} · {quantity(data.batchCoverage)}</p>}<div className="scroll"><table>
-      <thead><tr><th>{messages.purchase.item}</th><th>{copy.available}</th><th>{copy.minimum}</th><th>{copy.status}</th><th>{copy.reconciliation}</th></tr></thead>
+    <section id="inventory"><h2>{copy.inventory}</h2><div className="scroll"><table>
+      <thead><tr><th>{messages.purchase.item}</th><th>{copy.available}</th><th>{copy.minimum}</th><th>{copy.status}</th><th>{copy.coverage}</th><th>{copy.reconciliation}</th></tr></thead>
       <tbody>{data.inventory.map(s => <tr key={s.id}><th><a href={`/manager/inventory/${s.id}`}>{supplyName(s.id,s.name)}</a></th><td>{quantity(s.onHand)} {s.unit}</td>
-      <td>{quantity(s.minimum)} {s.unit}</td><td><span className={s.onHand < s.minimum ? "stock-pill stock-low" : "stock-pill"}>{s.onHand < s.minimum ? copy.below : copy.available}</span></td><td><a href={`/manager/inventory/${s.id}`}>{s.reconciled ? copy.reconciled : copy.reviewBalance}</a></td></tr>)}</tbody></table></div></section>
+      <td>{quantity(s.minimum)} {s.unit}</td><td><span className={s.onHand < s.minimum ? "stock-pill stock-low" : "stock-pill"}>{s.onHand < s.minimum ? copy.below : copy.available}</span></td><td>{s.batchCoverage === null ? "—" : copy.coverageLeft(quantity(s.batchCoverage))}</td><td><a href={`/manager/inventory/${s.id}`}>{s.reconciled ? copy.reconciled : copy.reviewBalance}</a></td></tr>)}</tbody></table></div></section>
     <Quotes summary={data} refresh={refresh} onModelCall={() => void connectivity.refresh()}/>
     <section id="margins"><h2>{copy.productMargins}</h2><div className="scroll"><table><thead><tr><th>{messages.purchase.product}</th><th>{messages.quotes.price}</th><th>{copy.costChange}</th><th>{copy.contributionChange}</th><th>{copy.marginChange}</th></tr></thead>
       <tbody>{data.margins.map(m => <tr key={m.id}><th>{productName(m.id,m.name)}</th><td>{money(m.price)}</td><td>{money(m.previousCost,"exact")} → {money(m.currentCost,"exact")}</td><td>{money(m.price-m.previousCost,"exact")} → {money(m.price-m.currentCost,"exact")}</td>
       <td>{margin(m.price,m.previousCost)} → {margin(m.price,m.currentCost)}</td></tr>)}</tbody></table></div>
-      <p>{copy.previousBatch} {money(data.live.revenue-data.previousBatchCost)} · {copy.currentBatch} {money(data.live.revenue-data.batchCost)} · {copy.packaging} {money(data.packagingCost)}</p>
+      <p>{copy.previousBatch} {money(data.live.revenue-data.previousBatchCost)} · {copy.currentBatch} {money(data.live.revenue-data.batchCost)} · {copy.batchChange} {money(data.previousBatchCost-data.batchCost)} · {copy.packaging} {money(data.packagingCost)}</p>
       <PricingPanel/></section>
     {purchase}
     {!hosted && <LanJoin roles={shell.roles}/>}</div>;
