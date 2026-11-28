@@ -202,19 +202,27 @@ test("assistant shares the calculator and carries confirmed fields into fallback
   expect(official.data.kind).toBe("result");
   const form = await request("/purchase-plans/calculate","manager",{ orderNumbers:[101,102,103],budgetBs:"80",endAboveMinimum:false });
   expect(official.data.result).toEqual(form.data);
-  expect(official.data.message).toBe("Para repetir los pedidos 101, 102 y 103 faltan 1620 g de Carne de res y 2500 g de Naranja fresca: 108.72 Bs. Con 80.00 Bs faltan 28.72 Bs. ¿Puedes aumentar el presupuesto o reducir el lote?");
+  expect(official.data.message).toBe("Para repetir los pedidos 101, 102 y 103 faltan 1.620 g de Carne de res y 2.500 g de Naranja fresca: 108,72 Bs. Con 80,00 Bs faltan 28,72 Bs. ¿Puedes aumentar el presupuesto o reducir el lote?");
   model = () => ({name:"submit_purchase_intent",input:{...base,batch:null,budgetBs:"110",endAboveMinimum:null}});
   const followUp = await ask("¿Y con 110?",official.data.conversationId);
   expect(followUp.data.result).toMatchObject({feasible:true,remaining:1280000});
-  expect(followUp.data.message).toContain("Con 110.00 Bs quedan 1.28 Bs.");
+  expect(followUp.data.message).toContain("Con 110,00 Bs quedan 1,28 Bs.");
   model = undefined;
   const fallback = await ask("Otra vez",official.data.conversationId);
   expect(fallback.data).toMatchObject({kind:"fallback",fields:{ orderNumbers:[101,102,103],budgetBs:"110",endAboveMinimum:false }});
   model = () => ({name:"submit_purchase_intent",input:{...base,endAboveMinimum:null}});
   const policy = await ask("Repite el almuerzo con 80 Bs");
   expect(policy.data.kind).toBe("clarification");
-  expect(policy.data.message).toContain("108.72");
-  expect(policy.data.message).toContain("214.44");
+  expect(policy.data.message).toContain("108,72");
+  expect(policy.data.message).toContain("214,44");
+  model = () => ({name:"submit_purchase_intent",input:{...base,locale:"en",endAboveMinimum:null}});
+  const englishPolicy = await ask("Repeat today's orders. I have Bs 80.");
+  expect(englishPolicy.data).toMatchObject({kind:"clarification",language:"en",missingFields:["minimum"]});
+  expect(englishPolicy.data.message).toBe("May finish below minimum: Bs 108.72. Must keep minimum: Bs 214.44. Can stock finish below its minimum?");
+  model = () => ({name:"submit_purchase_intent",input:{...base,locale:"en",batch:null,budgetBs:null}});
+  const englishResult = await ask("Stock can finish below its minimum.",englishPolicy.data.conversationId);
+  expect(englishResult.data).toMatchObject({kind:"result",language:"en",result:form.data});
+  expect(englishResult.data.message).toContain("you need 1,620 g of Carne de res and 2,500 g of Naranja fresca: Bs 108.72.");
   model = () => ({name:"submit_purchase_intent",input:{...base,budgetBs:null}});
   expect((await ask("Repite los pedidos")).data.message).toBe("¿Cuál es tu presupuesto en Bs?");
   model = () => ({name:"submit_purchase_intent",input:{...base,batch:{fromOrders:[98,99,100]}}});
@@ -251,13 +259,13 @@ test("price scenarios reproduce the margin table and never change menu prices", 
   model = () => ({name:"submit_pricing_intent",input:{locale:"es",productIds:["PROD-01"],target:null,maxIncreaseBs:null}});
   const question = await ask("Quiero mantener mi margen del silpancho clásico");
   expect(question.data).toMatchObject({kind:"clarification",missingFields:["target"]});
-  expect(question.data.message).toContain("16.60 Bs por plato (precio 29.12 Bs) o 59.3% (precio 30.75 Bs)");
+  expect(question.data.message).toContain("16,60 Bs por plato (precio 29,12 Bs) o 59,3% (precio 30,75 Bs)");
   model = () => ({name:"submit_pricing_intent",input:{locale:"es",productIds:[],target:"keepMarginPct",maxIncreaseBs:null}});
   const percent = await ask("El porcentaje",question.data.conversationId);
   expect(percent.data).toMatchObject({kind:"pricing",pricing:{target:"keepMarginPct",rows:[{productId:"PROD-01",price:30750877}]}});
   model = () => ({name:"submit_pricing_intent",input:{locale:"es",productIds:["PROD-03"],target:"maxIncreaseBs",maxIncreaseBs:"1"}});
   expect((await ask("Sube el trancapecho máximo 1 Bs")).data.message)
-    .toContain("se recuperan 6.00 Bs de los 16.48 Bs perdidos en el lote");
+    .toContain("se recuperan 6,00 Bs de los 16,48 Bs perdidos en el lote");
   expect((await request("/menu","cashier")).data.products.map((p: { price:number }) => p.price)).toEqual([28000000,35000000,22000000,10000000,8000000]);
 });
 

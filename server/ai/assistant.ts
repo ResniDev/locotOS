@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { assistantRequest, line, mode, pricingTarget, purchaseRequest, type Batch, type PricingResult } from "../../shared/contract.js";
-import { formatBs } from "../../shared/money.js";
+import { formatters } from "../../shared/display.js";
 import { products, supplies } from "../../shared/seed.js";
 import type { PurchaseResult } from "../../shared/contract.js";
 import type { Store } from "../store.js";
@@ -103,39 +103,41 @@ export function batchQuestion(language:"es"|"en", liveOrders:number[]) {
 
 export function explainResult(language:"es"|"en", result:PurchaseResult, orderNumbers:number[] | null) {
   const es = language === "es";
+  const { money, quantity } = formatters[language];
   const buy = result.requirements.filter(line => line.toBuy).map(line => {
     const supply = supplies.find(s => s.id === line.supplyId)!;
-    return `${line.toBuy} ${supply.unit} ${es ? "de" : "of"} ${supply.name}`;
+    return `${quantity(line.toBuy)} ${supply.unit} ${es ? "de" : "of"} ${supply.name}`;
   });
   const what = orderNumbers ? (es ? `repetir los pedidos ${list(orderNumbers,"y")}` : `repeat orders ${list(orderNumbers,"and")}`) : (es ? "este lote" : "this batch");
   if (result.total === null) return es ? `Falta una cotización para ${what}. Registra el precio antes de calcular.` : `A quote is missing for ${what}. Record the price before calculating.`;
   if (!buy.length) return es ? `El inventario ya cubre ${what}.` : `Current stock already covers ${what}.`;
-  const cost = es ? `Para ${what} faltan ${list(buy,"y")}: ${formatBs(result.total)} Bs.` : `To ${what} you need ${list(buy,"and")}: ${formatBs(result.total)} Bs.`;
+  const cost = es ? `Para ${what} faltan ${list(buy,"y")}: ${money(result.total)}.` : `To ${what} you need ${list(buy,"and")}: ${money(result.total)}.`;
   if (result.budget === null) return cost;
-  if (result.shortfall !== null) return cost + (es ? ` Con ${formatBs(result.budget)} Bs faltan ${formatBs(result.shortfall)} Bs. ¿Puedes aumentar el presupuesto o reducir el lote?` :
-    ` With ${formatBs(result.budget)} Bs the budget is short by ${formatBs(result.shortfall)} Bs. Can you raise it or reduce the batch?`);
-  return cost + (es ? ` Con ${formatBs(result.budget)} Bs quedan ${formatBs(result.remaining!)} Bs.` : ` With ${formatBs(result.budget)} Bs, ${formatBs(result.remaining!)} Bs remain.`);
+  if (result.shortfall !== null) return cost + (es ? ` Con ${money(result.budget)} faltan ${money(result.shortfall)}. ¿Puedes aumentar el presupuesto o reducir el lote?` :
+    ` With ${money(result.budget)} the budget is short by ${money(result.shortfall)}. Can you raise it or reduce the batch?`);
+  return cost + (es ? ` Con ${money(result.budget)} quedan ${money(result.remaining!)}.` : ` With ${money(result.budget)}, ${money(result.remaining!)} remain.`);
 }
 
-const percent = (tenths:number) => `${(tenths / 10).toFixed(1)}%`;
 const dishName = (id:string) => products.find(p => p.id === id)!.name;
 
 export function pricingQuestion(language:"es"|"en", keepBs:PricingResult, keepPct:PricingResult) {
+  const { money, percent } = formatters[language];
   const options = keepBs.rows.map((row,i) => language === "es"
-    ? `${dishName(row.productId)}: ${formatBs(row.previousContribution)} Bs por plato (precio ${formatBs(row.price)} Bs) o ${percent(row.previousMarginTenthsPct)} (precio ${formatBs(keepPct.rows[i].price)} Bs)`
-    : `${dishName(row.productId)}: ${formatBs(row.previousContribution)} Bs per dish (price ${formatBs(row.price)} Bs) or ${percent(row.previousMarginTenthsPct)} (price ${formatBs(keepPct.rows[i].price)} Bs)`);
+    ? `${dishName(row.productId)}: ${money(row.previousContribution)} por plato (precio ${money(row.price)}) o ${percent(row.previousMarginTenthsPct / 1000)} (precio ${money(keepPct.rows[i].price)})`
+    : `${dishName(row.productId)}: ${money(row.previousContribution)} per dish (price ${money(row.price)}) or ${percent(row.previousMarginTenthsPct / 1000)} (price ${money(keepPct.rows[i].price)})`);
   return (language === "es" ? "¿Quieres mantener los mismos Bs por plato o el mismo porcentaje? " : "Do you want to keep the same Bs per dish or the same percentage? ") + options.join("; ") + ".";
 }
 
 export function explainPricing(language:"es"|"en", result:PricingResult) {
   const es = language === "es";
+  const { money } = formatters[language];
   const goal = result.target === "keepContributionBs" ? (es ? "Para mantener los mismos Bs por plato" : "To keep the same Bs per dish")
     : result.target === "keepMarginPct" ? (es ? "Para mantener el mismo porcentaje de margen" : "To keep the same margin percentage")
-    : (es ? `Subiendo como máximo ${formatBs(result.rows[0].price - result.rows[0].currentPrice)} Bs` : `Raising by at most ${formatBs(result.rows[0].price - result.rows[0].currentPrice)} Bs`);
-  const prices = result.rows.map(row => `${dishName(row.productId)} ${formatBs(row.price)} Bs (${formatBs(row.roundedPrice)} Bs ${es ? "redondeado" : "rounded"})`).join("; ");
+    : (es ? `Subiendo como máximo ${money(result.rows[0].price - result.rows[0].currentPrice)}` : `Raising by at most ${money(result.rows[0].price - result.rows[0].currentPrice)}`);
+  const prices = result.rows.map(row => `${dishName(row.productId)} ${money(row.price)} (${money(row.roundedPrice)} ${es ? "redondeado" : "rounded"})`).join("; ");
   return es
-    ? `${goal}: ${prices}. Con los platos vendidos hoy se recuperan ${formatBs(result.recovery)} Bs de los ${formatBs(result.batchLoss)} Bs perdidos en el lote. Los precios del menú no cambian.`
-    : `${goal}: ${prices}. With the dishes sold today this recovers ${formatBs(result.recovery)} Bs of the ${formatBs(result.batchLoss)} Bs lost on the batch. Menu prices are unchanged.`;
+    ? `${goal}: ${prices}. Con los platos vendidos hoy se recuperan ${money(result.recovery)} de los ${money(result.batchLoss)} perdidos en el lote. Los precios del menú no cambian.`
+    : `${goal}: ${prices}. With the dishes sold today this recovers ${money(result.recovery)} of the ${money(result.batchLoss)} lost on the batch. Menu prices are unchanged.`;
 }
 
 export function configuredProviders() {
@@ -170,7 +172,7 @@ export function createAssistant(db: Store, override?: Provider) {
           ...order, lines:await db.prepare("SELECT productId,qty FROM sale_lines WHERE saleNumber=? ORDER BY id").all(order.number),
         })));
       })();
-      const context = { messages:current.messages, confirmed:current.fields, pricingProducts:current.pricing, products:products.map(({id,name})=>({id,name})), orders,
+      const context = { messages:current.messages, previousLanguage:current.language, confirmed:current.fields, pricingProducts:current.pricing, products:products.map(({id,name})=>({id,name})), orders,
         historicalOrderNumbers:[98,99,100], today:new Date().toLocaleDateString("sv-SE",{timeZone:"America/La_Paz"}) };
       let output:ToolCall | undefined;
       let metrics:ProviderResult | undefined;
@@ -254,7 +256,7 @@ export function createAssistant(db: Store, override?: Provider) {
         const costs = await db.transaction(async () => Promise.all([false,true].map(async endAboveMinimum =>
           (await calculatePurchase(db,{batch:fields.batch!,budgetBs:fields.budgetBs,endAboveMinimum})).total,
         )))();
-        const display = (cost:number|null) => cost === null ? "—" : formatBs(cost) + " Bs";
+        const display = (cost:number|null) => cost === null ? "—" : formatters[current.language].money(cost);
         const text = current.language === "es" ? `Puede quedar bajo el mínimo: ${display(costs[0])}. Mantener el mínimo: ${display(costs[1])}.` :
           `May finish below minimum: ${display(costs[0])}. Must keep minimum: ${display(costs[1])}.`;
         await log(metrics,start,"clarification");
