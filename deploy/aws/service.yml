@@ -30,6 +30,8 @@ Resources:
         ContainerPort: 3000
         Environment:
           - { Name: PORT, Value: "3000" }
+          # The pooler certificate chains to Supabase's own root, which is not in Node's default store.
+          - { Name: NODE_EXTRA_CA_CERTS, Value: /app/supabase/hosted-ca.crt }
         Secrets:
           - Name: LOCOTOS_DATABASE_URL
             ValueFrom: { "Fn::ImportValue": !Sub "${FoundationStack}-DatabaseUrlSecretArn" }
