@@ -9,5 +9,5 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": ["node", "vite/client"]
   },
-  "include": ["server", "shared", "web"]
+  "include": ["api", "server", "shared", "web"]
 }

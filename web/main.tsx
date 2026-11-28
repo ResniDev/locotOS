@@ -13,6 +13,7 @@ import "./style.css";
 
 const roles: Record<Role, string> = { cashier: "Caja", kitchen: "Cocina", bar: "Bar", manager: "Gerencia" };
 const activeRole = (Object.keys(roles) as Role[]).find(role => location.pathname.split("/")[1] === role);
+const hosted = import.meta.env.VITE_LOCOTOS_HOSTED === "1";
 const bs = (n: number | null) => n === null ? "Sin cotización" : `${formatBs(n)} Bs`;
 const exactBs = (n:number) => n % 10_000 === 0 ? bs(n) : `${(n/1_000_000).toFixed(6).replace(/0+$/,"")} Bs`;
 
@@ -35,11 +36,21 @@ function useResource<T>(path: string, eventType?: string) {
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
   const refresh = useCallback(async () => {
-    try { setData(await api<T>(path)); setError(""); }
-    catch (error) { setError(String(error)); }
+    try {
+      setData(await api<T>(path, undefined, hosted ? AbortSignal.timeout(8_000) : undefined));
+      setError("");
+      if (hosted) setStale(false);
+    } catch (error) {
+      setError(String(error));
+      if (hosted) setStale(true);
+    }
   },[path]);
   useEffect(() => {
     void refresh();
+    if (hosted) {
+      const polling = setInterval(() => void refresh(), 10_000);
+      return () => clearInterval(polling);
+    }
     const events = new EventSource("/api/events");
     let seenVersion: string | undefined;
     let silence: ReturnType<typeof setTimeout>;
@@ -701,7 +712,7 @@ function Manager() {
     {purchase}
   </div>;
   const percent = (price:number,cost:number) => (Math.round((price-cost) * 1000 / price) / 10).toFixed(1) + "%";
-  return <div className="manager-workspace"><div className="page-heading"><h1>{shell.roles.manager}</h1><a className="button-link" href="/manager/purchase">{shell.openPurchases}</a></div><ConnectionLabel status={connectivity.data}/><nav className="jump"><a href="#sales">Ventas</a><a href="#inventory">Inventario</a><a href="#quotes">Cotizaciones</a><a href="#margins">Márgenes</a><a href="#purchases">{shell.purchases}</a><a href="#lan-joins">Conectar dispositivos</a></nav>
+  return <div className="manager-workspace"><div className="page-heading"><h1>{shell.roles.manager}</h1><a className="button-link" href="/manager/purchase">{shell.openPurchases}</a></div><ConnectionLabel status={connectivity.data}/><nav className="jump"><a href="#sales">Ventas</a><a href="#inventory">Inventario</a><a href="#quotes">Cotizaciones</a><a href="#margins">Márgenes</a><a href="#purchases">{shell.purchases}</a>{!hosted && <a href="#lan-joins">Conectar dispositivos</a>}</nav>
     {stale && <p role="status">Sin conexión. Los datos pueden estar desactualizados.</p>}
     <section id="sales"><h2>Ventas del servicio</h2><dl className="sales">
       <div><dt>Ingresos</dt><dd>{money(data.live.revenue)}</dd></div><div><dt>Pedidos</dt><dd>{quantity(data.live.orderCount)}</dd></div>
@@ -719,7 +730,7 @@ function Manager() {
       <p>Contribución del lote a costo anterior {bs(data.live.revenue-data.previousBatchCost)} · A costo actual {bs(data.live.revenue-data.batchCost)} · Envases {bs(data.packagingCost)}</p>
       <PricingPanel/></section>
     {purchase}
-    <LanJoin roles={shell.roles}/></div>;
+    {!hosted && <LanJoin roles={shell.roles}/>}</div>;
 }
 
 function Ledger() {
