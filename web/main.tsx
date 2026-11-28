@@ -191,7 +191,7 @@ type Candidate = {
 };
 type Quote = { id:string; supplyId:string; supplierId:string; price:string; unit:string; effectiveAt:string; source:string; unitCost:number };
 
-function Quotes({ summary, refresh }: { summary: Summary; refresh: () => Promise<void> }) {
+function Quotes({ summary, refresh, onModelCall }: { summary: Summary; refresh: () => Promise<void>; onModelCall:() => void }) {
   const [supplierId,setSupplier] = useState("PROV-01");
   const [supplyId,setSupply] = useState("INS-01");
   const [price,setPrice] = useState("");
@@ -222,7 +222,7 @@ function Quotes({ summary, refresh }: { summary: Summary; refresh: () => Promise
             reader.readAsDataURL(photo);
           }) : undefined;
           const reply = await api<{kind:string;candidates:Candidate[]}>("/quote-capture",image ? {image} : {text:note});
-          setCandidates(reply.candidates);
+          setCandidates(reply.candidates); onModelCall();
           if (reply.kind === "fallback") setStatus("Continúa con el formulario de cotización.");
           if (reply.kind === "clarification") setStatus("Revisa el proveedor, el insumo, el precio y la unidad.");
         } catch (error) { setStatus(String(error)); } finally { setBusy(false); }
@@ -309,7 +309,7 @@ type AssistantReply = {
   pricing?:PricingResult;
 };
 
-function Purchase({ inventory }: { inventory:Supply[] }) {
+function Purchase({ inventory, onModelCall }: { inventory:Supply[]; onModelCall:() => void }) {
   const [orders,setOrders] = useState("101,102,103");
   const [budget,setBudget] = useState("80");
   const [minimum,setMinimum] = useState(false);
@@ -337,7 +337,7 @@ function Purchase({ inventory }: { inventory:Supply[] }) {
       e.preventDefault();
       void perform(async () => {
         const answer = await api<AssistantReply>("/assistant/messages",{ text:message,conversationId:reply?.conversationId });
-        setReply(answer); setMessage("");
+        setReply(answer); setMessage(""); onModelCall();
         if (answer.kind === "fallback" || answer.result) {
           if (answer.fields.orderNumbers) { setOrders(answer.fields.orderNumbers.join(",")); setBatch(undefined); }
           else if (answer.fields.batch) setBatch(answer.fields.batch);
@@ -440,11 +440,21 @@ function PricingPanel() {
   </details>;
 }
 
+type Connectivity = { providers:string[]; cloud:"reachable"|"unreachable"|"unknown"; local:"reachable"|"unreachable"|"unknown" };
+function ConnectionLabel({ status }: { status?:Connectivity }) {
+  if (!status) return null;
+  const text = !status.providers.length ? "Asistente desactivado · formularios disponibles"
+    : status.cloud === "unreachable" ? (status.local === "reachable" ? "Solo red local · modelo local activo" : "Solo red local")
+    : status.cloud === "reachable" ? "En línea" : "Conexión a internet sin verificar";
+  return <p className="connection" role="status">{text}</p>;
+}
+
 function Manager() {
   const { data,error,stale,refresh } = useResource<Summary>("/manager/summary");
+  const connectivity = useResource<Connectivity>("/connectivity");
   if (!data) return <p role="status">{error || "Cargando gerencia…"}</p>;
   const percent = (price:number,cost:number) => (Math.round((price-cost) * 1000 / price) / 10).toFixed(1) + "%";
-  return <><h1>Gerencia</h1><nav className="jump"><a href="#sales">Ventas</a><a href="#inventory">Inventario</a><a href="#quotes">Cotizaciones</a><a href="#margins">Márgenes</a><a href="#purchases">Compras</a></nav>
+  return <><h1>Gerencia</h1><ConnectionLabel status={connectivity.data}/><nav className="jump"><a href="#sales">Ventas</a><a href="#inventory">Inventario</a><a href="#quotes">Cotizaciones</a><a href="#margins">Márgenes</a><a href="#purchases">Compras</a></nav>
     {stale && <p role="status">Sin conexión. Los datos pueden estar desactualizados.</p>}
     <section id="sales"><h2>Ventas del servicio</h2><dl className="sales">
       <div><dt>Ingresos</dt><dd>{bs(data.live.revenue)}</dd></div><div><dt>Pedidos</dt><dd>{data.live.orderCount}</dd></div>
@@ -455,13 +465,13 @@ function Manager() {
     <section id="inventory"><h2>Inventario</h2>{data.batchCoverage !== null && <p>Lotes completos como el actual con el inventario disponible: {data.batchCoverage}</p>}<div className="scroll"><table><thead><tr><th>Insumo</th><th>Disponible</th><th>Mínimo</th><th>Estado</th></tr></thead>
       <tbody>{data.inventory.map(s => <tr key={s.id}><th><a href={`/manager/inventory/${s.id}`}>{s.name}</a></th><td>{s.onHand} {s.unit}</td>
       <td>{s.minimum} {s.unit}</td><td className={s.onHand<s.minimum ? "warning" : ""}>{s.onHand<s.minimum ? "Bajo mínimo" : "Disponible"}</td></tr>)}</tbody></table></div></section>
-    <Quotes summary={data} refresh={refresh}/>
+    <Quotes summary={data} refresh={refresh} onModelCall={() => void connectivity.refresh()}/>
     <section id="margins"><h2>Márgenes por producto</h2><div className="scroll"><table><thead><tr><th>Producto</th><th>Precio</th><th>Costo anterior → actual</th><th>Contribución anterior → actual</th><th>Margen anterior → actual</th></tr></thead>
       <tbody>{data.margins.map(m => <tr key={m.id}><th>{m.name}</th><td>{bs(m.price)}</td><td>{exactBs(m.previousCost)} → {exactBs(m.currentCost)}</td><td>{exactBs(m.price-m.previousCost)} → {exactBs(m.price-m.currentCost)}</td>
       <td>{percent(m.price,m.previousCost)} → {percent(m.price,m.currentCost)}</td></tr>)}</tbody></table></div>
       <p>Contribución del lote a costo anterior {bs(data.live.revenue-data.previousBatchCost)} · A costo actual {bs(data.live.revenue-data.batchCost)} · Envases {bs(data.packagingCost)}</p>
       <PricingPanel/></section>
-    <Purchase inventory={data.inventory}/></>;
+    <Purchase inventory={data.inventory} onModelCall={() => void connectivity.refresh()}/></>;
 }
 
 function Ledger() {

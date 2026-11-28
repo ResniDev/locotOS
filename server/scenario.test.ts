@@ -294,10 +294,14 @@ test("provider chain falls back to the local model and then to the form", async 
     const send = async (conversationId?:string) => (await app.request("/api/assistant/messages",{
       method:"POST",headers:{cookie},body:JSON.stringify({text:"Six juices for table service with 80 Bs. Stock can finish below minimum.",conversationId}),
     })).json();
+    const connectivity = async () => (await app.request("/api/connectivity",{headers:{cookie}})).json();
+    expect(await connectivity()).toEqual({providers:["claude","ollama"],cloud:"unknown",local:"unknown"});
     const local = await send();
     expect(local).toMatchObject({kind:"result",provider:"ollama",result:{total:0}});
+    expect(await connectivity()).toMatchObject({cloud:"unreachable",local:"reachable"});
     localAvailable = false;
     expect(await send(local.conversationId)).toMatchObject({kind:"fallback",method:"form",fields:{budgetBs:"80",endAboveMinimum:false}});
+    expect(await connectivity()).toMatchObject({cloud:"unreachable",local:"unreachable"});
     expect(providers).toEqual(["claude","ollama","claude","ollama"]);
   } finally {
     spy.mockRestore();

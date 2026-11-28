@@ -50,7 +50,10 @@ export function createQuoteCapture(db:Db, extract?:typeof claude) {
           db.prepare("INSERT INTO ai_runs(provider,model,inputTokens,outputTokens,latency,outcome) VALUES(?,?,?,?,?,'schema_failure')")
             .run(metrics.provider,metrics.model,metrics.inputTokens,metrics.outputTokens,Math.round(performance.now()-start));
           metrics = undefined;
-        } catch { continue; }
+        } catch {
+          db.prepare("INSERT INTO ai_runs(provider,model,inputTokens,outputTokens,latency,outcome) VALUES(?,'',0,0,?,'provider_error')")
+            .run(provider === "override" ? "test" : provider,Math.round(performance.now()-start));
+        }
       }
       if (!result) return {kind:"fallback",candidates:[]};
       const inventory = stock(db);

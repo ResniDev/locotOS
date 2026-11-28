@@ -11,7 +11,7 @@ import { batchFromOrders, calculatePurchase, requirements } from "./purchase.js"
 import { pricingScenarios, quoteCosts, recipeCost } from "./pricing.js";
 
 import { createQuoteCapture } from "./ai/quotes.js";
-import { createAssistant, type ProviderResult } from "./ai/assistant.js";
+import { configuredProviders, createAssistant, type ProviderResult } from "./ai/assistant.js";
 
 export const demoPins = { cashier: "1001", kitchen: "1002", bar: "1003", manager: "1004" };
 type Code = z.infer<typeof contract.errorEnvelope>["error"]["code"];
@@ -360,6 +360,13 @@ export function createApp(db: Db = openDatabase(), provider?: (prompt: string, c
   app.post("/api/assistant/messages", async c => {
     requireRole(c.get("role"),"manager");
     return c.json(await assist(await json(c.req), getCookie(c,"locotos")!));
+  });
+  app.get("/api/connectivity", c => {
+    requireRole(c.get("role"),"manager");
+    // Read from logged model calls instead of probing, so the indicator itself never sends traffic to a provider.
+    const last = (name:string) => db.prepare<[string], string>("SELECT outcome FROM ai_runs WHERE provider=? ORDER BY id DESC LIMIT 1").pluck().get(name);
+    const status = (name:string) => { const outcome = last(name); return outcome === undefined ? "unknown" : outcome === "provider_error" ? "unreachable" : "reachable"; };
+    return c.json({ providers:configuredProviders().filter(name => name === "claude" || name === "ollama"), cloud:status("claude"), local:status("ollama") });
   });
   const capture = createQuoteCapture(db,provider);
   app.post("/api/quote-capture", async c => {
