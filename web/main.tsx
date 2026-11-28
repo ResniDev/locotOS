@@ -311,9 +311,11 @@ function Station({ station }: { station:"kitchen"|"bar" }) {
       const id = products.find(product => product.name === line.name)?.id;
       return <li key={i}>{quantity(line.qty)} × {id ? productName(id,line.name) : line.name}</li>;
     })}</ul>
-    {status !== "ready" && <button className="primary-wide" aria-label={copy.actionForOrder(action,number)} disabled={stale || busy !== undefined} onClick={() => void move(ticket.id,status,nextStatus[status],true)}>
+    {(status !== "ready" || undo?.id === ticket.id) && <div className="ticket-actions">
+    {status !== "ready" && <button aria-label={copy.actionForOrder(action,number)} disabled={stale || busy !== undefined} onClick={() => void move(ticket.id,status,nextStatus[status],true)}>
       {action}</button>}
     {undo?.id === ticket.id && <button className="secondary" aria-label={copy.undoOrder(number)} disabled={stale || busy !== undefined} onClick={() => void move(ticket.id,undo.to,undo.from,false)}>{copy.undo}</button>}
+    </div>}
   </article>;
   };
   const ready = data?.filter(ticket => ticket.status === "ready") ?? [];
@@ -815,7 +817,7 @@ function Evidence() {
       return response.json();
     }).then(setResult).catch(() => setError(true));
   },[]);
-  return <section><h1>{copy.heading}</h1>{error && <p role="alert">{copy.loadError}</p>}
+  return <section className="evidence-workspace"><h1>{copy.heading}</h1>{error && <p role="alert">{copy.loadError}</p>}
     {result === null && <p>{copy.empty}</p>}
     {result && <><p>{result.model} · {result.provider} · {new Date(result.date).toLocaleDateString(locale,{ timeZone:"UTC" })}</p><table><tbody>
       <tr><th>{copy.correct}</th><td>{quantity(result.metrics.correct)}/{quantity(result.metrics.total)}</td></tr>
@@ -832,13 +834,13 @@ function Home() {
   return <div className="home">
     <section className="welcome">
       <div className="welcome-copy">
-        <p>{shell.workspace}</p>
+        <span className="wordmark textile-wordmark" aria-hidden="true"/>
         <h1>{shell.restaurant}</h1>
         <p>{shell.chooseStation}</p>
       </div>
     </section>
     <section className="station-picker" aria-labelledby="stations-heading">
-      <h2 className="sr-only" id="stations-heading">{shell.stations}</h2>
+      <h2 id="stations-heading">{shell.stations}</h2>
       <div className="station-links">
         {(Object.keys(shell.roles) as Role[]).map(role => <a className="station-link" href={`/${role}`} key={role}>
           <span className="station-link-title">{shell.roles[role]}</span>
@@ -866,7 +868,7 @@ function App() {
     return () => request.abort();
   },[]);
   return <><a className="skip-link" href="#main">{shell.skipToContent}</a><header className="top"><div className="top-inner">
-    <a className="brand" href="/">locot<span>OS</span></a>
+    <a className="brand" href="/"><span className="pepper" aria-hidden="true"/><span className="wordmark"><span className="sr-only">LocotOS</span></span></a>
     <nav aria-label={shell.stations}>{Object.entries(shell.roles).map(([route,label]) => <a key={route} href={"/"+route} aria-current={route === activeRole ? "page" : undefined}>{label}</a>)}</nav>
     <select aria-label={shell.language} value={language} onChange={event => setLanguage(event.target.value === "en" ? "en" : "es")}>
       <option value="es" lang="es">{shell.spanish}</option>
