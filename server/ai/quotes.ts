@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { normalizeQuote } from "../../shared/money.js";
+import { isLocalQuoteUnit, localQuoteGrams, normalizeLocalQuote, normalizeQuote } from "../../shared/money.js";
 import { aliases,suppliers,supplies,products } from "../../shared/seed.js";
 import { stock } from "../db.js";
 import type { Store } from "../store.js";
@@ -30,9 +30,36 @@ const units = {
   "Bs/L":{base:"ml",divisor:1000,unit:"Bs/ml"}, "Bs/ml":{base:"ml",divisor:1,unit:"Bs/ml"},
   "Bs/unid":{base:"unid",divisor:1,unit:"Bs/unid"}, "Bs/docena":{base:"unid",divisor:12,unit:"Bs/unid"},
 };
+function fallbackFields(text: string | undefined) {
+  if (!text) return {};
+  const message = key(text);
+  const hasRef = (ref: string) => {
+    const escaped = key(ref).replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+    return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`,"u").test(message);
+  };
+  const matchingIds = (rows: {id:string;name:string}[]) => rows.filter(row =>
+    hasRef(row.id) || hasRef(row.name) || Object.entries(aliases).some(([ref,id]) => id === row.id && hasRef(ref)));
+  const suppliersFound = matchingIds(suppliers);
+  const suppliesFound = matchingIds(supplies);
+  const supplierId = suppliersFound.length === 1 ? suppliersFound[0].id : undefined;
+  const supplyId = suppliesFound.length === 1 ? suppliesFound[0].id : undefined;
+  // Accept only one explicitly denominated price in the source text.
+  const prices = [...message.matchAll(/(?<![\d.,])(\d{1,8}(?:[.,]\d{1,6})?)\s*bs\s*\/\s*(kg|g|ml|l|unid)\b/g)];
+  const kiloPrices = [...message.matchAll(/\bkilo(?:gramo)?\b[^\d.!?;]{0,80}\ba\s+(\d{1,8}(?:[.,]\d{1,6})?)\s*bs\b(?!\s*\/)/g)];
+  const priceMatches = [...prices.map(([,price,unit]) => ({price,unit})),
+    ...kiloPrices.map(([,price]) => ({price,unit:"kg"}))];
+  const [match] = priceMatches;
+  const priceUnit = priceMatches.length === 1 && suppliesFound.length < 2
+    ? match.unit === "l" ? "Bs/L" : `Bs/${match.unit}` : undefined;
+  const dates = [...message.matchAll(/\b\d{4}-\d{2}-\d{2}\b/g)].map(([date]) => date).filter(date => z.iso.date().safeParse(date).success);
+  return { supplierId,supplyId,price:priceUnit ? match.price.replace(",",".") : undefined,priceUnit,
+    effectiveDate:dates.length === 1 ? dates[0] : undefined };
+}
+
 export function createQuoteCapture(db:Store, extract?:typeof openai) {
   return async (raw:unknown) => {
     const input = captureRequest.parse(raw);
+    const fallback = () => ({kind:"fallback" as const,candidates:[],fields:fallbackFields(input.text)});
     const start = performance.now();
     let metrics:ProviderResult|undefined;
     let outcome = "fallback";
@@ -56,18 +83,20 @@ export function createQuoteCapture(db:Store, extract?:typeof openai) {
             .run(provider === "override" ? "test" : provider,Math.round(performance.now()-start));
         }
       }
-      if (!result) return {kind:"fallback",candidates:[]};
+      if (!result) return fallback();
       const inventory = await stock(db);
       const candidates = result.input.candidates.map(candidate => {
         const supplierId = resolve(candidate.supplierRef,suppliers);
         const supplyId = resolve(candidate.supplyRef,supplies);
         const supply = inventory.find(s=>s.id===supplyId);
         const unit = candidate.priceUnit && candidate.priceUnit in units ? units[candidate.priceUnit as keyof typeof units] : null;
+        const conversion = isLocalQuoteUnit(candidate.priceUnit) ? { grams:localQuoteGrams[candidate.priceUnit],unit:candidate.priceUnit } : null;
+        const localUnit = conversion !== null;
         let normalizedCost:number|null = null;
         try {
-          if (unit && unit.base === supply?.unit && candidate.price) normalizedCost = normalizeQuote(candidate.price,unit.divisor);
+          if (conversion && supply?.unit === "g" && candidate.price) normalizedCost = normalizeLocalQuote(candidate.price,conversion.unit);
+          else if (unit && unit.base === supply?.unit && candidate.price) normalizedCost = normalizeQuote(candidate.price,unit.divisor);
         } catch { /* Manager can enter a representable price manually. */ }
-        const localUnit = candidate.priceUnit === "Bs/arroba" || candidate.priceUnit === "Bs/libra";
         const sourceVerified = input.text ? input.text.includes(candidate.sourceSpan) : false;
         const supplierMatches = Boolean(supplierId && supplierId===supply?.supplierId);
         const changePct = supply?.unitCost && normalizedCost !== null ? (normalizedCost/supply.unitCost-1)*100 : null;
@@ -78,13 +107,14 @@ export function createQuoteCapture(db:Store, extract?:typeof openai) {
           const afterCost = beforeCost + (normalizedCost!-supply.unitCost!)*ingredient.qty;
           return [{name:product.name,price:product.price,beforeCost,afterCost}];
         });
-        return {...candidate,supplierId,supplyId,normalizedCost,changePct,affected,localUnit,sourceVerified,supplierMatches,
-          requiresConfirmation:localUnit || !sourceVerified || changePct !== null && Math.abs(changePct)>40 };
+        const requiresPriceConfirmation = !sourceVerified || changePct !== null && Math.abs(changePct)>40;
+        return {...candidate,supplierId,supplyId,normalizedCost,changePct,affected,localUnit,conversion,sourceVerified,supplierMatches,
+          requiresConfirmation:localUnit || requiresPriceConfirmation,requiresPriceConfirmation };
       });
       outcome = candidates.some(candidate => candidate.supplierMatches && candidate.normalizedCost!==null) ? "quote_extracted" : "clarification";
       return { kind:outcome === "quote_extracted" ? "review" : "clarification",candidates,provider:metrics?.provider };
     } catch {
-      return {kind:"fallback",candidates:[]};
+      return fallback();
     } finally {
       await db.prepare("INSERT INTO ai_runs(provider,model,inputTokens,outputTokens,latency,outcome) VALUES(?,?,?,?,?,?)")
         .run(metrics?.provider ?? "none",metrics?.model ?? "",metrics?.inputTokens ?? 0,metrics?.outputTokens ?? 0,Math.round(performance.now()-start),outcome);

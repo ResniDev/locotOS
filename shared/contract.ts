@@ -21,8 +21,8 @@ export const saleRequest = z.object({
 export const transitionRequest = z.object({ to: ticketStatus, expectedStatus: ticketStatus });
 export const quoteRequest = z.object({
   supplierId: z.string(), supplyId: z.string(), price: z.string().regex(/^\d{1,8}(\.\d{1,6})?$/),
-  unit: z.enum(["Bs/kg","Bs/g","Bs/L","Bs/ml","Bs/unid"]), effectiveAt: z.iso.date(),
-  source: z.enum(["manual","assistant"]).default("manual"), rawText: z.string().max(10000).optional(),
+  unit: z.enum(["Bs/kg","Bs/g","Bs/L","Bs/ml","Bs/unid","Bs/arroba","Bs/libra"]), effectiveAt: z.iso.date(),
+  source: z.enum(["manual","assistant"]).default("manual"), rawText: z.string().max(10000).optional(), conversionConfirmed: z.literal(true).optional(),
 });
 export const purchaseRequest = z.object({
   batch: z.array(line.extend({ mode })).min(1).max(100),

@@ -4,7 +4,7 @@ import { getCookie, setCookie } from "hono/cookie";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import * as contract from "../shared/contract.js";
-import { normalizeQuote } from "../shared/money.js";
+import { isLocalQuoteUnit, normalizeLocalQuote, normalizeQuote } from "../shared/money.js";
 import { products, suppliers } from "../shared/seed.js";
 import { openDatabase, bumpVersion, quoteOrder, stock, version, type Db } from "./db.js";
 import { sqliteStore, Store } from "./store.js";
@@ -353,9 +353,17 @@ export function createApp(
     const supply = (await stock(db)).find(s => s.id === quote.supplyId);
     if (!supply || supply.supplierId !== quote.supplierId) return validation("Supplier does not carry this supply");
     const units = { "Bs/kg": ["g",1000], "Bs/g": ["g",1], "Bs/L": ["ml",1000], "Bs/ml": ["ml",1], "Bs/unid": ["unid",1] } as const;
-    const [unit,divisor] = units[quote.unit];
-    if (supply.unit !== unit) return validation("Quote unit does not match the supply");
-    const unitCost = normalizeQuote(quote.price,divisor);
+    const quotedUnit = quote.unit;
+    let unitCost: number;
+    if (isLocalQuoteUnit(quotedUnit)) {
+      if (supply.unit !== "g") return validation("Quote unit does not match the supply");
+      if (!quote.conversionConfirmed) return validation("Confirm the local unit conversion");
+      unitCost = normalizeLocalQuote(quote.price,quotedUnit);
+    } else {
+      const [unit,divisor] = units[quotedUnit];
+      if (supply.unit !== unit) return validation("Quote unit does not match the supply");
+      unitCost = normalizeQuote(quote.price,divisor);
+    }
     if (unitCost > 100_000_000) return validation("Quote exceeds supported range");
     const id = randomUUID();
     const stateVersion = await db.transaction(async () => {
