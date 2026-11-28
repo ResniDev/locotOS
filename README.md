@@ -23,7 +23,7 @@ Open the printed LAN address on each device, with the devices on the same networ
 | Manager | `/manager` | 1004 |
 | Evaluation | `/evidence` | — |
 
-Sales and stock persist in `data/locotos.sqlite`. To start another rehearsal from the opening snapshot, stop the server and run `npm run demo:reset -- --yes`. The reset rebuilds every table, so run it after pulling a schema change. To verify the build, run `npm run typecheck`, `npm test`, and `npm run build`.
+Sales and stock persist in `data/locotos.sqlite`. To start another rehearsal from the opening snapshot, stop the server and run `npm run demo:reset -- --yes`. The reset rebuilds every table, so run it after pulling a schema change. To verify the build, run `npm run typecheck`, `npm test`, and `npm run build`. Each API endpoint has a request and response example in `shared/examples/api/`, checked against the schemas in `shared/contract.ts`. After changing a response, run `npm run examples` and commit the result; `npm test` fails while they differ.
 
 ## Assistant configuration
 

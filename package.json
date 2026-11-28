@@ -9,7 +9,8 @@
     "demo:reset": "tsx server/setup.ts --reset",
     "typecheck": "tsc --noEmit",
     "build": "vite build",
-    "eval": "tsx server/evaluate.ts"
+    "eval": "tsx server/evaluate.ts",
+    "examples": "tsx server/examples.ts"
   },
   "repository": {
     "type": "git",

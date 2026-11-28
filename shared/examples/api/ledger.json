@@ -1,0 +1,51 @@
+{
+  "method": "GET",
+  "path": "/inventory/INS-01/ledger",
+  "role": "manager",
+  "status": 200,
+  "response": {
+    "supply": {
+      "id": "INS-01",
+      "name": "Carne de res",
+      "unit": "g",
+      "minimum": 1500,
+      "supplierId": "PROV-01",
+      "opening": 2500,
+      "onHand": 1660,
+      "quoteId": "7e8922c6-a1b9-4d82-a0f7-e68bacf1bbaf",
+      "unitCost": 56000
+    },
+    "opening": 2500,
+    "movements": [
+      {
+        "id": 1,
+        "supplyId": "INS-01",
+        "delta": -840,
+        "kind": "sale",
+        "refType": "sale",
+        "refId": "101",
+        "actorRole": "cashier",
+        "at": "2026-11-28T07:11:07.930Z",
+        "balanceAfter": 1660,
+        "breakdown": [
+          {
+            "productId": "PROD-01",
+            "name": "Silpancho Clásico Cochabambino",
+            "portions": 6,
+            "qtyPerPortion": 140
+          }
+        ]
+      }
+    ],
+    "onHand": 1660,
+    "reconciled": true,
+    "historicalWaste": [
+      {
+        "id": "MER-06",
+        "date": "2026-11-27",
+        "supplyId": "INS-01",
+        "qty": 180
+      }
+    ]
+  }
+}

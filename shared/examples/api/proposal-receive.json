@@ -1,0 +1,26 @@
+{
+  "method": "POST",
+  "path": "/purchase-proposals/7b9b9036-13e6-4aeb-8b02-0de78dfdc285/receive",
+  "role": "manager",
+  "request": {
+    "idempotencyKey": "example-receipt",
+    "lines": [
+      {
+        "supplyId": "INS-11",
+        "qtyReceived": 500
+      }
+    ]
+  },
+  "status": 201,
+  "response": {
+    "id": "7b9b9036-13e6-4aeb-8b02-0de78dfdc285",
+    "at": "2026-11-28T07:11:07.940Z",
+    "lines": [
+      {
+        "supplyId": "INS-11",
+        "qtyReceived": 500
+      }
+    ],
+    "created": true
+  }
+}

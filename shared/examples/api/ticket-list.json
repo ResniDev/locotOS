@@ -1,0 +1,23 @@
+{
+  "method": "GET",
+  "path": "/tickets?station=kitchen",
+  "role": "kitchen",
+  "status": 200,
+  "response": [
+    {
+      "id": 1,
+      "saleNumber": 101,
+      "station": "kitchen",
+      "status": "pending",
+      "pendingAt": "2026-11-28T07:11:07.930Z",
+      "inPreparationAt": null,
+      "readyAt": null,
+      "lines": [
+        {
+          "qty": 6,
+          "name": "Silpancho Clásico Cochabambino"
+        }
+      ]
+    }
+  ]
+}

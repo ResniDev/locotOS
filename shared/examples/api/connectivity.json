@@ -1,0 +1,11 @@
+{
+  "method": "GET",
+  "path": "/connectivity",
+  "role": "manager",
+  "status": 200,
+  "response": {
+    "providers": [],
+    "cloud": "unknown",
+    "local": "unknown"
+  }
+}

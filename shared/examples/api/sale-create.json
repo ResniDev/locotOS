@@ -1,0 +1,57 @@
+{
+  "method": "POST",
+  "path": "/sales",
+  "role": "cashier",
+  "request": {
+    "idempotencyKey": "example-101",
+    "mode": "table",
+    "table": 3,
+    "lines": [
+      {
+        "productId": "PROD-01",
+        "qty": 6
+      },
+      {
+        "productId": "PROD-04",
+        "qty": 4
+      }
+    ]
+  },
+  "status": 201,
+  "response": {
+    "number": 101,
+    "mode": "table",
+    "table": 3,
+    "total": 208000000,
+    "cost": 89520000,
+    "stateVersion": 2,
+    "at": "2026-11-28T07:11:07.930Z",
+    "status": "open",
+    "lines": [
+      {
+        "productId": "PROD-01",
+        "qty": 6,
+        "price": 28000000,
+        "cost": 12520000
+      },
+      {
+        "productId": "PROD-04",
+        "qty": 4,
+        "price": 10000000,
+        "cost": 3600000
+      }
+    ],
+    "tickets": [
+      {
+        "id": 1,
+        "station": "kitchen",
+        "status": "pending"
+      },
+      {
+        "id": 2,
+        "station": "bar",
+        "status": "pending"
+      }
+    ]
+  }
+}

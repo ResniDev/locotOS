@@ -76,7 +76,41 @@ export const pricingResult = z.object({
   target:pricingTarget, rows:z.array(pricingRow), batchLoss:z.int(), recovery:z.int(), assumptions:z.array(z.string()),
 });
 export type PricingResult = z.infer<typeof pricingResult>;
-export const assistantRequest = z.object({ conversationId: z.string().optional(), text: z.string().min(1).max(10000) });
+// Response schemas are strict so a port of the server that adds or renames a field fails the example check.
+const amountBs = z.int().nonnegative();
+export const menuResponse = z.strictObject({ products:z.array(z.strictObject({
+  id:z.string(), name:z.string(), price:amountBs, station,
+  recipe:z.array(z.strictObject({ supplyId:z.string(), qty:z.int().positive() })),
+})) });
+export const ticketList = z.array(z.strictObject({
+  id:z.int().positive(), saleNumber:z.int().min(101), station, status:ticketStatus,
+  pendingAt:z.iso.datetime(), inPreparationAt:z.iso.datetime().nullable(), readyAt:z.iso.datetime().nullable(),
+  lines:z.array(z.strictObject({ qty:z.int().positive(), name:z.string() })),
+}));
+export const transitionResponse = z.strictObject({ id:z.int().positive(), status:ticketStatus });
+export const saleList = z.array(saleResponse);
+export const quoteResponse = z.strictObject({
+  ...quoteRequest.shape, source:z.enum(["manual","assistant"]), id:z.string(), unitCost:z.int().positive(), stateVersion:z.int().nonnegative(),
+});
+const stockRow = z.strictObject({
+  id:z.string(), name:z.string(), unit:z.enum(["g","ml","unid"]), minimum:z.int().nonnegative(), supplierId:z.string(),
+  opening:z.int().nonnegative(), onHand:z.int(), quoteId:z.string().nullable(), unitCost:z.int().positive().nullable(),
+});
+export const ledgerResponse = z.strictObject({
+  supply:stockRow, opening:z.int().nonnegative(), onHand:z.int(), reconciled:z.boolean(),
+  movements:z.array(z.strictObject({
+    id:z.int().positive(), supplyId:z.string(), delta:z.int(), kind:z.enum(["sale","receipt","waste","adjustment"]),
+    refType:z.enum(["sale","proposal"]), refId:z.string(), actorRole:role, at:z.iso.datetime(), balanceAfter:z.int(),
+    breakdown:z.array(z.strictObject({ productId:z.string(), name:z.string(), portions:z.int().positive(), qtyPerPortion:z.int().positive() })),
+  })),
+  historicalWaste:z.array(z.strictObject({ id:z.string(), date:z.iso.date(), supplyId:z.string(), qty:z.int().positive() })),
+});
+export const proposalResponse = z.strictObject({ id:z.uuid(), result:purchaseResult, method:proposalMethod, status:z.literal("draft") });
+export const approveResponse = z.strictObject({ id:z.uuid(), status:z.enum(["approved","received"]), approvedAt:z.iso.datetime(), approvedBy:role });
+export const receiveResponse = z.strictObject({ id:z.uuid(), at:z.iso.datetime(), lines:receiveRequest.shape.lines, created:z.boolean() });
+const providerStatus = z.enum(["reachable","unreachable","unknown"]);
+export const connectivityResponse = z.strictObject({ providers:z.array(z.enum(["claude","ollama"])), cloud:providerStatus, local:providerStatus });
+export const assistantRequest =z.object({ conversationId: z.string().optional(), text: z.string().min(1).max(10000) });
 export type Role = z.infer<typeof role>;
 export type TicketStatus = z.infer<typeof ticketStatus>;
 export type Batch = z.infer<typeof purchaseRequest>["batch"];

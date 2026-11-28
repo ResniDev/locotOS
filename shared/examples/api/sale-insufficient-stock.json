@@ -1,0 +1,29 @@
+{
+  "method": "POST",
+  "path": "/sales",
+  "role": "cashier",
+  "request": {
+    "idempotencyKey": "example-short",
+    "mode": "takeaway",
+    "lines": [
+      {
+        "productId": "PROD-02",
+        "qty": 20
+      }
+    ]
+  },
+  "status": 409,
+  "response": {
+    "error": {
+      "code": "INSUFFICIENT_STOCK",
+      "message": "Insufficient stock",
+      "details": [
+        {
+          "supplyId": "INS-01",
+          "needed": 4000,
+          "available": 1660
+        }
+      ]
+    }
+  }
+}

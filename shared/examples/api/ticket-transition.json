@@ -1,0 +1,14 @@
+{
+  "method": "POST",
+  "path": "/tickets/2/transition",
+  "role": "bar",
+  "request": {
+    "to": "ready",
+    "expectedStatus": "in_preparation"
+  },
+  "status": 200,
+  "response": {
+    "id": 2,
+    "status": "ready"
+  }
+}

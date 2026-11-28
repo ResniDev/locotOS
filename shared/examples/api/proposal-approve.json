@@ -1,0 +1,15 @@
+{
+  "method": "POST",
+  "path": "/purchase-proposals/7b9b9036-13e6-4aeb-8b02-0de78dfdc285/approve",
+  "role": "manager",
+  "request": {
+    "inputVersion": 2
+  },
+  "status": 200,
+  "response": {
+    "id": "7b9b9036-13e6-4aeb-8b02-0de78dfdc285",
+    "status": "approved",
+    "approvedAt": "2026-11-28T07:11:07.940Z",
+    "approvedBy": "manager"
+  }
+}

@@ -1,0 +1,170 @@
+{
+  "method": "GET",
+  "path": "/menu",
+  "role": "cashier",
+  "status": 200,
+  "response": {
+    "products": [
+      {
+        "id": "PROD-01",
+        "name": "Silpancho Clásico Cochabambino",
+        "price": 28000000,
+        "station": "kitchen",
+        "recipe": [
+          {
+            "supplyId": "INS-01",
+            "qty": 140
+          },
+          {
+            "supplyId": "INS-02",
+            "qty": 120
+          },
+          {
+            "supplyId": "INS-03",
+            "qty": 180
+          },
+          {
+            "supplyId": "INS-04",
+            "qty": 1
+          },
+          {
+            "supplyId": "INS-05",
+            "qty": 30
+          },
+          {
+            "supplyId": "INS-07",
+            "qty": 50
+          },
+          {
+            "supplyId": "INS-08",
+            "qty": 30
+          },
+          {
+            "supplyId": "INS-09",
+            "qty": 10
+          },
+          {
+            "supplyId": "INS-10",
+            "qty": 35
+          }
+        ]
+      },
+      {
+        "id": "PROD-02",
+        "name": "Silpancho Especial",
+        "price": 35000000,
+        "station": "kitchen",
+        "recipe": [
+          {
+            "supplyId": "INS-01",
+            "qty": 200
+          },
+          {
+            "supplyId": "INS-02",
+            "qty": 120
+          },
+          {
+            "supplyId": "INS-03",
+            "qty": 180
+          },
+          {
+            "supplyId": "INS-04",
+            "qty": 2
+          },
+          {
+            "supplyId": "INS-05",
+            "qty": 40
+          },
+          {
+            "supplyId": "INS-07",
+            "qty": 50
+          },
+          {
+            "supplyId": "INS-08",
+            "qty": 30
+          },
+          {
+            "supplyId": "INS-09",
+            "qty": 10
+          },
+          {
+            "supplyId": "INS-10",
+            "qty": 40
+          }
+        ]
+      },
+      {
+        "id": "PROD-03",
+        "name": "Trancapecho",
+        "price": 22000000,
+        "station": "kitchen",
+        "recipe": [
+          {
+            "supplyId": "INS-01",
+            "qty": 110
+          },
+          {
+            "supplyId": "INS-02",
+            "qty": 60
+          },
+          {
+            "supplyId": "INS-03",
+            "qty": 80
+          },
+          {
+            "supplyId": "INS-04",
+            "qty": 1
+          },
+          {
+            "supplyId": "INS-05",
+            "qty": 25
+          },
+          {
+            "supplyId": "INS-06",
+            "qty": 1
+          },
+          {
+            "supplyId": "INS-07",
+            "qty": 30
+          },
+          {
+            "supplyId": "INS-08",
+            "qty": 20
+          },
+          {
+            "supplyId": "INS-09",
+            "qty": 5
+          },
+          {
+            "supplyId": "INS-10",
+            "qty": 25
+          }
+        ]
+      },
+      {
+        "id": "PROD-04",
+        "name": "Jugo de Naranja Natural (400 ml)",
+        "price": 10000000,
+        "station": "bar",
+        "recipe": [
+          {
+            "supplyId": "INS-11",
+            "qty": 500
+          }
+        ]
+      },
+      {
+        "id": "PROD-05",
+        "name": "Soda Personal (500 ml)",
+        "price": 8000000,
+        "station": "bar",
+        "recipe": [
+          {
+            "supplyId": "INS-12",
+            "qty": 1
+          }
+        ]
+      }
+    ]
+  }
+}

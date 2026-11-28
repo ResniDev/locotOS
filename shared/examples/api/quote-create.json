@@ -1,0 +1,24 @@
+{
+  "method": "POST",
+  "path": "/quotes",
+  "role": "manager",
+  "request": {
+    "supplierId": "PROV-01",
+    "supplyId": "INS-01",
+    "price": "56",
+    "unit": "Bs/kg",
+    "effectiveAt": "2026-11-27"
+  },
+  "status": 201,
+  "response": {
+    "supplierId": "PROV-01",
+    "supplyId": "INS-01",
+    "price": "56",
+    "unit": "Bs/kg",
+    "effectiveAt": "2026-11-27",
+    "source": "manual",
+    "id": "7e8922c6-a1b9-4d82-a0f7-e68bacf1bbaf",
+    "unitCost": 56000,
+    "stateVersion": 1
+  }
+}
