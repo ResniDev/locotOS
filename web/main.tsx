@@ -10,8 +10,6 @@ import { LanJoin } from "./LanJoin.js";
 import { HandoffNotice, SaleHandoff, SaleTiming, TicketAge, type TimedSale } from "./TicketTiming.js";
 import { LanguageProvider, useI18n } from "./src/i18n/index.js";
 import { cashierMessages } from "./src/i18n/cashier.js";
-import wordmark from "./assets/locotos-wordmark.png";
-import brandMark from "./assets/locotos-mark.png";
 import "./style.css";
 
 const roles = ["cashier", "kitchen", "bar", "manager"] as const;
@@ -197,8 +195,9 @@ function Cashier() {
     void send(payload,false);
   }
   const updateQty = (id:string, amount:number) => setQty(previous => ({ ...previous,[id]:amount }));
+  const openOrders = orders.data?.filter(order => order.status !== "delivered");
   return <section className="cashier-workspace"><div className="page-heading">
-    <h1>{copy.heading}</h1><a className="cart-jump" href="#order-summary">{copy.cart} ↓</a>
+    <h1>{copy.heading}</h1><a className="cart-jump info-chip" href="#order-summary">{copy.cart} ↓</a>
     </div>{stale && <p className="notice" role="status">{copy.offline}</p>}{error && <p className="notice" role="alert">{copy.menuError}</p>}
     {!hosted && <TableReminders/>}
     <form className="cashier-layout" onSubmit={submit}>
@@ -207,8 +206,10 @@ function Cashier() {
         <label>{copy.mode}<select value={mode} onChange={e => setMode(e.target.value as typeof mode)}><option value="table">{copy.dineIn}</option><option value="takeaway">{takeaway}</option></select></label>
         {mode === "table" && <label>{copy.table}<input type="number" min="1" max="20" required value={table} onChange={e => setTable(e.target.valueAsNumber)}/></label>}
       </div>
-      <h2>{copy.menu}</h2>
-      {data && <p className="muted">{copy.availability}</p>}
+      <div className="section-heading"><h2>{copy.menu}</h2>
+        {data && <span className="info-chip">{messages.shell.menuItems(quantity(data.products.length))}</span>}
+      </div>
+      {data && <p className="muted menu-note">{copy.availability}</p>}
       <ul className="rows menu-list">{data?.products.map(p => {
         const { portions, limitingSupplyId, onHand } = p.availability[mode];
         const supply = supplyById(limitingSupplyId);
@@ -219,7 +220,7 @@ function Cashier() {
         const hasShortage = qty[p.id] > 0 && (p.recipe.some(line => short.has(line.supplyId))
           || (mode === "takeaway" && p.station === "kitchen" && short.has(packagingId)));
         return <li key={p.id} className={hasShortage ? "warning" : undefined}>
-          <div className="product"><div><strong>{name}</strong><small className="product-price">{money(p.price)}</small>
+          <div className="product"><div><div className="product-heading"><strong>{name}</strong><span className="product-price">{money(p.price)}</span></div>
             <small className="stock-info"><span className={`stock-pill ${portions === 0 ? "stock-sold-out" : portions <= 5 ? "stock-low" : ""}`}>
               {portions === 0 ? copy.soldOut : copy.remaining(quantity(portions))}
             </span><span>{copy.limit(supplyName(supply.id,supply.name.toLowerCase()), `${quantity(onHand)} ${copy.units[supply.unit]}`)}</span></small></div>
@@ -235,7 +236,9 @@ function Cashier() {
         </li>;
       })}</ul></fieldset></div>
       <aside className="panel cart-panel" id="order-summary" tabIndex={-1}>
-      <h2>{copy.cart}</h2>
+      <div className="section-heading"><h2>{copy.cart}</h2>
+        <span className="info-chip">{messages.shell.portionCount(quantity(lines.reduce((count,line) => count + line.qty,0)))}</span>
+      </div>
       {selected.length ? <ul className="rows cart-lines">{selected.map(p => <li key={p.id}>
         <span>{quantity(qty[p.id])} × {productName(p.id,p.name)}</span><strong>{money(qty[p.id] * p.price)}</strong>
       </li>)}</ul> : <p className="muted">{copy.emptyCart}</p>}
@@ -252,14 +255,19 @@ function Cashier() {
       </aside>
     </form>
     <section className="panel accepted-panel">
-    <h2>{copy.accepted}</h2>
+    <div className="section-heading"><h2>{copy.accepted}</h2>
+      {openOrders && <span className="info-chip">{messages.shell.orderCount(quantity(openOrders.length))}</span>}
+    </div>
     {orders.error && <p role="alert">{copy.ordersError}</p>}
-    {orders.data?.every(order => order.status === "delivered") && <p>{empty}</p>}
-    <ul className="rows accepted-orders">{orders.data?.filter(order => order.status !== "delivered").map(order => <li key={order.number}>
-      <span>{messages.station.order(String(order.number))} · {order.table ? tableLabel(quantity(order.table)) : takeaway} · {copy.status[order.status]}
+    {openOrders?.length === 0 && <p>{empty}</p>}
+    <ul className="rows accepted-orders">{openOrders?.map(order => <li key={order.number}>
+      <div><div className="order-meta"><strong>{messages.station.order(String(order.number))}</strong>
+        <span className="info-chip">{order.table ? tableLabel(quantity(order.table)) : takeaway}</span>
+        <span className={`ticket-status ${order.status}`}>{copy.status[order.status]}</span>
+      </div>
         <small>{order.tickets.map(t => `${messages.shell.roles[t.station]}: ${messages.station.status[t.status]}`).join(" · ")}</small>
         <SaleHandoff sale={order}/>
-      </span>
+      </div>
       {order.status === "ready" && <button disabled={busy} onClick={() => void api(`/sales/${order.number}/deliver`,{}).then(orders.refresh,() => setResult("deliveryError"))}>{copy.deliver}</button>}
     </li>)}</ul></section></section>;
 }
@@ -310,12 +318,15 @@ function Station({ station }: { station:"kitchen"|"bar" }) {
   };
   const ready = data?.filter(ticket => ticket.status === "ready") ?? [];
   const active = data?.filter(ticket => ticket.status !== "ready") ?? [];
-  return <section className="station-workspace"><h1>{copy.heading[station]}</h1>
+  return <section className="station-workspace"><div className="page-heading"><h1>{copy.heading[station]}</h1>
+    {data && <div className="chip-group"><span className="info-chip">{copy.activeHeading} <b>{quantity(active.length)}</b></span>
+    <span className="ticket-status ready">{copy.readyHeading} <b>{quantity(ready.length)}</b></span></div>}
+    </div>
     {stale && <p role="status">{copy.offline}</p>}
     {(failure || error) && <p role="alert">{failure ? copy[failure] : copy.loadError}</p>}
     {data?.length === 0 && <p className="panel empty-state">{copy.empty}</p>}
-    {active.length > 0 && <section className="ticket-lane"><h2>{copy.activeHeading} <span>{quantity(active.length)}</span></h2><div className="tickets">{active.map(card)}</div></section>}
-    {ready.length > 0 && <section className="ticket-lane"><h2>{copy.readyHeading} <span>{quantity(ready.length)}</span></h2><div className="tickets">{ready.map(card)}</div></section>}
+    {active.length > 0 && <section className="ticket-lane"><h2>{copy.activeHeading}</h2><div className="tickets">{active.map(card)}</div></section>}
+    {ready.length > 0 && <section className="ticket-lane"><h2>{copy.readyHeading}</h2><div className="tickets">{ready.map(card)}</div></section>}
   </section>;
 }
 
@@ -720,7 +731,7 @@ function ConnectionLabel({ status }: { status?:Connectivity }) {
   const text = !status.providers.length ? copy.assistantOff
     : status.cloud === "unreachable" ? (status.local === "reachable" ? copy.localModel : copy.localOnly)
     : status.cloud === "reachable" ? copy.online : copy.unknownInternet;
-  return <p className="connection" role="status">{text}</p>;
+  return <p className="connection info-chip" role="status">{text}</p>;
 }
 
 function Manager() {
@@ -736,23 +747,24 @@ function Manager() {
     {purchase}
   </div>;
   const margin = (price:number,cost:number) => percent((price-cost) / price);
-  return <div className="manager-workspace"><div className="page-heading"><h1>{shell.roles.manager}</h1><a className="button-link" href="/manager/purchase">{shell.openPurchases}</a></div>
-    <ConnectionLabel status={connectivity.data}/>
-    <nav className="jump">{!hosted && <a href="/manager/tables">{shell.tables}</a>}<a href="#sales">{copy.sales}</a><a href="#inventory">{copy.inventory}</a><a href="#quotes">{messages.quotes.heading}</a><a href="#margins">{copy.margins}</a><a href="#purchases">{shell.purchases}</a>{!hosted && <a href="#lan-joins">{messages.lan.heading}</a>}</nav>
-    {stale && <p role="status">{copy.offline}</p>}
-    <section id="sales"><h2>{copy.serviceSales}</h2><dl className="sales">
+  return <div className="manager-workspace"><div className="manager-overview">
+    <div className="page-heading"><div><h1>{shell.roles.manager}</h1><ConnectionLabel status={connectivity.data}/></div><a className="button-link" href="/manager/purchase">{shell.openPurchases} <span aria-hidden="true">→</span></a></div>
+    <dl className="sales">
       <div><dt>{copy.revenue}</dt><dd>{money(data.live.revenue)}</dd></div><div><dt>{copy.orders}</dt><dd>{quantity(data.live.orderCount)}</dd></div>
       <div><dt>{copy.recordedContribution}</dt><dd>{money(data.live.contribution)}</dd></div>
-    </dl><ul>{data.sales.map(s => <li key={s.number} id={`sale-${s.number}`}>
+    </dl></div>
+    <nav className="jump">{!hosted && <a href="/manager/tables">{shell.tables}</a>}<a href="#sales">{copy.sales}</a><a href="#inventory">{copy.inventory}</a><a href="#quotes">{messages.quotes.heading}</a><a href="#margins">{copy.margins}</a><a href="#purchases">{shell.purchases}</a>{!hosted && <a href="#lan-joins">{messages.lan.heading}</a>}</nav>
+    {stale && <p role="status">{copy.offline}</p>}
+    <section id="sales"><h2>{copy.serviceSales}</h2><ul className="rows manager-orders">{data.sales.map(s => <li key={s.number} id={`sale-${s.number}`}>
       {messages.station.order(String(s.number))} · {money(s.total)}
       <SaleTiming sale={s}/>
     </li>)}</ul>
-    <ul aria-label={copy.sold}>{data.productsSold.map(p => <li key={p.productId}>{quantity(p.qty)} × {productName(p.productId,data.margins.find(m => m.id === p.productId)?.name ?? p.productId)}</li>)}</ul>
+    {data.productsSold.length > 0 && <ul className="chip-group sold-items" aria-label={copy.sold}>{data.productsSold.map(p => <li className="info-chip" key={p.productId}>{quantity(p.qty)} × {productName(p.productId,data.margins.find(m => m.id === p.productId)?.name ?? p.productId)}</li>)}</ul>}
     <details><summary>{copy.history}</summary><p>{copy.historyNote}</p><ul>{data.historicalOrders.map(o => <li key={o.id}>{o.id} · {copy.delivered}</li>)}</ul></details></section>
     <section id="inventory"><h2>{copy.inventory}</h2>{data.batchCoverage !== null && <p>{copy.coverage} · {quantity(data.batchCoverage)}</p>}<div className="scroll"><table>
       <thead><tr><th>{messages.purchase.item}</th><th>{copy.available}</th><th>{copy.minimum}</th><th>{copy.status}</th><th>{copy.reconciliation}</th></tr></thead>
       <tbody>{data.inventory.map(s => <tr key={s.id}><th><a href={`/manager/inventory/${s.id}`}>{supplyName(s.id,s.name)}</a></th><td>{quantity(s.onHand)} {s.unit}</td>
-      <td>{quantity(s.minimum)} {s.unit}</td><td className={s.onHand<s.minimum ? "warning" : ""}>{s.onHand<s.minimum ? copy.below : copy.available}</td><td><a href={`/manager/inventory/${s.id}`}>{s.reconciled ? copy.reconciled : copy.reviewBalance}</a></td></tr>)}</tbody></table></div></section>
+      <td>{quantity(s.minimum)} {s.unit}</td><td><span className={s.onHand < s.minimum ? "stock-pill stock-low" : "stock-pill"}>{s.onHand < s.minimum ? copy.below : copy.available}</span></td><td><a href={`/manager/inventory/${s.id}`}>{s.reconciled ? copy.reconciled : copy.reviewBalance}</a></td></tr>)}</tbody></table></div></section>
     <Quotes summary={data} refresh={refresh} onModelCall={() => void connectivity.refresh()}/>
     <section id="margins"><h2>{copy.productMargins}</h2><div className="scroll"><table><thead><tr><th>{messages.purchase.product}</th><th>{messages.quotes.price}</th><th>{copy.costChange}</th><th>{copy.contributionChange}</th><th>{copy.marginChange}</th></tr></thead>
       <tbody>{data.margins.map(m => <tr key={m.id}><th>{productName(m.id,m.name)}</th><td>{money(m.price)}</td><td>{money(m.previousCost,"exact")} → {money(m.currentCost,"exact")}</td><td>{money(m.price-m.previousCost,"exact")} → {money(m.price-m.currentCost,"exact")}</td>
@@ -817,27 +829,26 @@ function Evidence() {
 
 function Home() {
   const { messages:{ shell } } = useI18n();
-  return <>
+  return <div className="home">
     <section className="welcome">
       <div className="welcome-copy">
         <p>{shell.workspace}</p>
         <h1>{shell.restaurant}</h1>
         <p>{shell.chooseStation}</p>
       </div>
-      <div className="welcome-art" aria-hidden="true"><img src={brandMark} alt=""/></div>
     </section>
     <section className="station-picker" aria-labelledby="stations-heading">
-      <h2 id="stations-heading">{shell.stations}</h2>
+      <h2 className="sr-only" id="stations-heading">{shell.stations}</h2>
       <div className="station-links">
         {(Object.keys(shell.roles) as Role[]).map(role => <a className="station-link" href={`/${role}`} key={role}>
           <span className="station-link-title">{shell.roles[role]}</span>
-          <span className="station-link-arrow" aria-hidden="true">→</span>
+          <span className="station-link-arrow" aria-hidden="true">↗</span>
           <span className="station-link-description">{shell.stationActions[role]}</span>
         </a>)}
       </div>
     </section>
     <footer className="home-footer"><a href="/evidence">{shell.evidence}</a></footer>
-  </>;
+  </div>;
 }
 
 function App() {
@@ -855,7 +866,7 @@ function App() {
     return () => request.abort();
   },[]);
   return <><a className="skip-link" href="#main">{shell.skipToContent}</a><header className="top"><div className="top-inner">
-    <a className="brand" href="/"><img src={wordmark} alt="locotOS" width="150" height="50"/></a>
+    <a className="brand" href="/">locot<span>OS</span></a>
     <nav aria-label={shell.stations}>{Object.entries(shell.roles).map(([route,label]) => <a key={route} href={"/"+route} aria-current={route === activeRole ? "page" : undefined}>{label}</a>)}</nav>
     <select aria-label={shell.language} value={language} onChange={event => setLanguage(event.target.value === "en" ? "en" : "es")}>
       <option value="es" lang="es">{shell.spanish}</option>
