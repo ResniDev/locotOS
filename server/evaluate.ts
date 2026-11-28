@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
-import { createApp, demoPins } from "./app.js";
+import { createApp } from "./app.js";
 import { openDatabase } from "./db.js";
 import type { Batch,Role } from "../shared/contract.js";
 
@@ -55,7 +55,7 @@ type Answer = {
 };
 const measurements: {id:string;trial:number;elapsedMs:number;checks:Record<string,boolean>;passed:boolean;parity:boolean|null;runs:ReturnType<typeof readRuns>}[] = [];
 try {
-  for (const role of ["manager","cashier"] as const) await post(role,"/session",{role,pin:demoPins[role]});
+  for (const role of ["manager","cashier"] as const) await post(role,"/session",{role});
   await post("manager","/quotes",fixture.quote);
   for (const sale of fixture.sales) await post("cashier","/sales",sale);
   for (let trial=1;trial<=3;trial++) {

@@ -102,18 +102,16 @@ def check_camera(browser, base):
             external_requests.append(route.request.url)
             route.abort()
 
-    def sign_in(role, pin):
+    def open_station(role):
         context = browser.new_context(permissions=["camera"], service_workers="block")
         context.route("**/*", keep_local)
         context.add_init_script("localStorage.setItem('locotos-language', 'en')")
         page = context.new_page()
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto(f"{base}/{role}", wait_until="domcontentloaded")
-        page.locator("input[type=password]").fill(pin)
-        page.locator("button[type=submit], .signin button").first.click()
         return page
 
-    manager = sign_in("manager", "1004")
+    manager = open_station("manager")
     manager.get_by_role("link", name="Table monitor").click()
     manager.get_by_role("button", name="Start synthetic demo").click()
     table = manager.locator(".table-monitor-list li").filter(has_text="mesa-1")
@@ -129,7 +127,7 @@ def check_camera(browser, base):
     manager.get_by_role("button", name="Stop monitor").click()
     print("PASS synthetic demo, service acknowledgement, and departure", flush=True)
 
-    cashier = sign_in("cashier", "1001")
+    cashier = open_station("cashier")
     manager.get_by_role("button", name="Start camera").click()
     manager.wait_for_function("document.querySelector('video')?.currentTime > 0.2")
     capture = manager.get_by_role("button", name="Capture empty reference")

@@ -863,17 +863,16 @@ function Home() {
 function App() {
   const { language, setLanguage, messages: { shell } } = useI18n();
   const [session,setSession] = useState<Role | null>();
-  const [pin,setPin] = useState("");
-  const [signInFailed,setSignInFailed] = useState(false);
-  const [signingIn,setSigningIn] = useState(false);
+  const [attempt,setAttempt] = useState(0);
   useEffect(() => {
     if (!activeRole) return;
     const request = new AbortController();
-    api<{ role:Role }>("/session",undefined,request.signal)
+    const timeout = AbortSignal.timeout(10_000);
+    api<{ role:Role }>("/session",{ role:activeRole },AbortSignal.any([request.signal,timeout]))
       .then(s => setSession(s.role))
       .catch(() => { if (!request.signal.aborted) setSession(null); });
     return () => request.abort();
-  },[]);
+  },[attempt]);
   return <><a className="skip-link" href="#main">{shell.skipToContent}</a><header className="top"><div className="top-inner">
     <a className="brand" href="/"><span className="pepper" aria-hidden="true"/><span className="wordmark"><span className="sr-only">LocotOS</span></span></a>
     <nav aria-label={shell.stations}>{Object.entries(shell.roles).map(([route,label]) => <a key={route} href={"/"+route} aria-current={route === activeRole ? "page" : undefined}>{label}</a>)}</nav>
@@ -885,17 +884,8 @@ function App() {
     <main id="main" className={activeRole ? "station-main" : undefined} tabIndex={-1}>{location.pathname === "/evidence" ? <Evidence/> : !activeRole ? <Home/>
       : session === undefined ? <p className="panel signin" role="status">{shell.checkingSession}</p>
       : session !== activeRole ? <section className="panel signin">
-      <h1>{shell.roles[activeRole]}</h1><p className="muted">{shell.stationActions[activeRole]}</p>
-      <form onSubmit={async e => {
-        e.preventDefault();
-        if (signingIn) return;
-        setSigningIn(true);
-        setSignInFailed(false);
-        try { await api("/session",{ role:activeRole,pin },AbortSignal.timeout(10_000)); setSession(activeRole); setPin(""); }
-        catch { setSignInFailed(true); }
-        finally { setSigningIn(false); }
-      }}><label>{shell.demonstrationPin}<input autoComplete="current-password" type="password" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} required value={pin} disabled={signingIn} onChange={e => setPin(e.target.value)}/></label>
-      <button className="primary-wide" disabled={signingIn}>{signingIn ? shell.signingIn : shell.signIn}</button></form>{signInFailed && <p role="alert">{shell.signInError}</p>}
+      <p role="alert">{shell.signInError}</p>
+      <button onClick={() => { setSession(undefined); setAttempt(n => n + 1); }}>{shell.retryStation}</button>
       <a href="/">{shell.changeStation}</a></section>
       : activeRole === "manager" && !hosted && location.pathname === "/manager/tables" ? <div className="manager-workspace"><a href="/manager">{shell.backToManager}</a><TableMonitor/></div>
       : activeRole === "cashier" ? <Cashier/> : activeRole === "manager" ? location.pathname.includes("/inventory/") ? <Ledger/> : <Manager/> : <Station station={activeRole}/>}</main></>;
