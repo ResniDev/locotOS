@@ -42,6 +42,12 @@ For a Supabase project, apply the [migrations](supabase/migrations/) in order an
 
 Application tables live in the private `locotos` schema with row-level security. The API uses the server-only Postgres login and checks each operator's demo session. Quote photos are processed on request. Sales, movements, proposals, physical receipts, supplier sent marks, and AI run metrics are persisted in the database.
 
+## AWS deployment
+
+Every push to `main` that passes CI is deployed by the [Deploy workflow](.github/workflows/deploy.yml). It builds the [Dockerfile](Dockerfile), pushes the image to ECR tagged with the commit SHA, and updates the `locotos-service` stack, which runs the server as one ECS Express Mode task in `us-east-1`. The repository's **Environments → production** panel lists each deploy with its commit and URL.
+
+The server runs as a single task because live updates fan out from an in-process listener set. Its database is the hosted Supabase project, reached through `LOCOTOS_DATABASE_URL`. The [foundation stack](deploy/aws/foundation.yml) owns the ECR repository, the ECS roles, and the GitHub role. That role can only be assumed from `main`. The stack also creates two Secrets Manager secrets, `locotos/database-url` and `locotos/anthropic-api-key`, whose values are set in the AWS console. Use the Supabase session-pooler URI, because Fargate tasks reach the internet over IPv4 and the direct connection host is IPv6-only. Update the foundation with `aws cloudformation deploy --stack-name locotos-foundation --template-file deploy/aws/foundation.yml --capabilities CAPABILITY_NAMED_IAM --parameter-overrides GitHubOidcProviderArn=<provider ARN>`.
+
 ## Assistant configuration
 
 Without a model, the manual purchase and quote forms are available. Set `ANTHROPIC_API_KEY` in the server environment to enable Claude. Set `ANTHROPIC_MODEL` to override the configured model. The purchase assistant can also use a running Ollama instance at `127.0.0.1:11434`. Set `AI_PROVIDERS=claude,ollama` for cloud followed by local fallback, and `OLLAMA_MODEL` to select an installed model. The default local model is `qwen2.5:7b-instruct`.
