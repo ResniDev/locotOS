@@ -1,0 +1,53 @@
+{
+  "method": "POST",
+  "path": "/pricing/scenarios",
+  "role": "manager",
+  "request": {
+    "productIds": [
+      "PROD-01",
+      "PROD-03"
+    ],
+    "target": "keepMarginPct"
+  },
+  "status": 200,
+  "response": {
+    "target": "keepMarginPct",
+    "rows": [
+      {
+        "productId": "PROD-01",
+        "currentPrice": 28000000,
+        "previousCost": 11400000,
+        "cost": 12520000,
+        "price": 30750877,
+        "roundedPrice": 31000000,
+        "contribution": 18230877,
+        "marginTenthsPct": 593,
+        "previousContribution": 16600000,
+        "previousMarginTenthsPct": 593,
+        "soldInBatch": 6,
+        "recovery": 16505262
+      },
+      {
+        "productId": "PROD-03",
+        "currentPrice": 22000000,
+        "previousCost": 9545000,
+        "cost": 10425000,
+        "price": 24028287,
+        "roundedPrice": 24500000,
+        "contribution": 13603287,
+        "marginTenthsPct": 566,
+        "previousContribution": 12455000,
+        "previousMarginTenthsPct": 566,
+        "soldInBatch": 0,
+        "recovery": 0
+      }
+    ],
+    "batchLoss": 6720000,
+    "recovery": 16505262,
+    "assumptions": [
+      "Advisory only: menu prices stay unchanged",
+      "Recovery uses the dishes sold in today's live orders",
+      "Rounded prices go up to the next 0.50 Bs"
+    ]
+  }
+}

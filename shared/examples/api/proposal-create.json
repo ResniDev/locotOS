@@ -1,0 +1,186 @@
+{
+  "method": "POST",
+  "path": "/purchase-proposals",
+  "role": "manager",
+  "request": {
+    "input": {
+      "orderNumbers": [
+        101
+      ],
+      "budgetBs": "110",
+      "endAboveMinimum": false
+    },
+    "inputVersion": 2,
+    "method": "form"
+  },
+  "status": 201,
+  "response": {
+    "id": "7b9b9036-13e6-4aeb-8b02-0de78dfdc285",
+    "result": {
+      "inputVersion": 2,
+      "requirements": [
+        {
+          "supplyId": "INS-01",
+          "needed": 840,
+          "onHand": 1660,
+          "toBuy": 0,
+          "unitCost": 56000,
+          "lineCost": 0,
+          "supplierId": "PROV-01",
+          "quoteId": "7e8922c6-a1b9-4d82-a0f7-e68bacf1bbaf"
+        },
+        {
+          "supplyId": "INS-02",
+          "needed": 720,
+          "onHand": 4280,
+          "toBuy": 0,
+          "unitCost": 8000,
+          "lineCost": 0,
+          "supplierId": "PROV-02",
+          "quoteId": "OPEN-INS-02"
+        },
+        {
+          "supplyId": "INS-03",
+          "needed": 1080,
+          "onHand": 4920,
+          "toBuy": 0,
+          "unitCost": 6000,
+          "lineCost": 0,
+          "supplierId": "PROV-03",
+          "quoteId": "PH-06"
+        },
+        {
+          "supplyId": "INS-04",
+          "needed": 6,
+          "onHand": 54,
+          "toBuy": 0,
+          "unitCost": 900000,
+          "lineCost": 0,
+          "supplierId": "PROV-04",
+          "quoteId": "PH-08"
+        },
+        {
+          "supplyId": "INS-05",
+          "needed": 180,
+          "onHand": 1820,
+          "toBuy": 0,
+          "unitCost": 14000,
+          "lineCost": 0,
+          "supplierId": "PROV-05",
+          "quoteId": "OPEN-INS-05"
+        },
+        {
+          "supplyId": "INS-06",
+          "needed": 0,
+          "onHand": 30,
+          "toBuy": 0,
+          "unitCost": 1200000,
+          "lineCost": 0,
+          "supplierId": "PROV-05",
+          "quoteId": "OPEN-INS-06"
+        },
+        {
+          "supplyId": "INS-07",
+          "needed": 300,
+          "onHand": 2200,
+          "toBuy": 0,
+          "unitCost": 8000,
+          "lineCost": 0,
+          "supplierId": "PROV-03",
+          "quoteId": "OPEN-INS-07"
+        },
+        {
+          "supplyId": "INS-08",
+          "needed": 180,
+          "onHand": 1820,
+          "toBuy": 0,
+          "unitCost": 7000,
+          "lineCost": 0,
+          "supplierId": "PROV-03",
+          "quoteId": "OPEN-INS-08"
+        },
+        {
+          "supplyId": "INS-09",
+          "needed": 60,
+          "onHand": 540,
+          "toBuy": 0,
+          "unitCost": 15000,
+          "lineCost": 0,
+          "supplierId": "PROV-03",
+          "quoteId": "OPEN-INS-09"
+        },
+        {
+          "supplyId": "INS-10",
+          "needed": 210,
+          "onHand": 3790,
+          "toBuy": 0,
+          "unitCost": 16000,
+          "lineCost": 0,
+          "supplierId": "PROV-02",
+          "quoteId": "PH-09"
+        },
+        {
+          "supplyId": "INS-11",
+          "needed": 2000,
+          "onHand": 1500,
+          "toBuy": 500,
+          "unitCost": 7200,
+          "lineCost": 3600000,
+          "supplierId": "PROV-06",
+          "quoteId": "PH-10"
+        },
+        {
+          "supplyId": "INS-12",
+          "needed": 0,
+          "onHand": 48,
+          "toBuy": 0,
+          "unitCost": 4500000,
+          "lineCost": 0,
+          "supplierId": "PROV-07",
+          "quoteId": "OPEN-INS-12"
+        },
+        {
+          "supplyId": "INS-13",
+          "needed": 0,
+          "onHand": 100,
+          "toBuy": 0,
+          "unitCost": 800000,
+          "lineCost": 0,
+          "supplierId": "PROV-08",
+          "quoteId": "OPEN-INS-13"
+        }
+      ],
+      "total": 3600000,
+      "budget": 110000000,
+      "remaining": 106400000,
+      "shortfall": null,
+      "feasible": true,
+      "unchangedSupplies": 12,
+      "replenishment": {
+        "lines": [
+          {
+            "supplyId": "INS-11",
+            "needed": 2000,
+            "onHand": 1500,
+            "toBuy": 500,
+            "unitCost": 7200,
+            "lineCost": 3600000,
+            "supplierId": "PROV-06",
+            "quoteId": "PH-10"
+          }
+        ],
+        "total": 3600000,
+        "coversBatch": true,
+        "missing": []
+      },
+      "warnings": [],
+      "assumptions": [
+        "Normalized purchase units",
+        "No freight",
+        "No minimum pack size"
+      ]
+    },
+    "method": "form",
+    "status": "draft"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "quote": { "supplierId": "PROV-01", "supplyId": "INS-01", "price": "56", "unit": "Bs/kg", "effectiveAt": "2026-11-27" },
+  "sales": [
+    { "idempotencyKey": "scenario-101", "mode": "table", "table": 3, "lines": [{ "productId": "PROD-01", "qty": 6 }, { "productId": "PROD-04", "qty": 4 }] },
+    { "idempotencyKey": "scenario-102", "mode": "takeaway", "lines": [{ "productId": "PROD-01", "qty": 4 }, { "productId": "PROD-03", "qty": 4 }, { "productId": "PROD-05", "qty": 2 }] },
+    { "idempotencyKey": "scenario-103", "mode": "table", "table": 1, "lines": [{ "productId": "PROD-03", "qty": 2 }, { "productId": "PROD-04", "qty": 2 }, { "productId": "PROD-05", "qty": 2 }] }
+  ],
+  "expected": {
+    "revenue": 504000000,
+    "contribution": 270250000,
+    "previousContribution": 286730000,
+    "packagingCost": 6400000,
+    "onHand": [440,3440,3720,44,1550,24,1820,1580,470,3500,500,44,92],
+    "alerts": ["INS-01","INS-11"],
+    "beforeCosts": [11400000,15400000,9545000,3600000,4500000],
+    "afterCosts": [12520000,17000000,10425000,3600000,4500000],
+    "repeatCost": 108720000,
+    "minimumCost": 214440000,
+    "replenishmentCost": 70160000
+  }
+}
