@@ -27,6 +27,18 @@ Sales and stock persist in `data/locotos.sqlite`. To start another rehearsal fro
 
 Use the [rehearsal runbook](REHEARSAL.md) to reset to a later checkpoint and verify the scenario across devices.
 
+## Monitor dining tables offline
+
+Start the restaurant server and open **Manager → Table monitor** on the camera laptop. Use `http://localhost:3000/manager/tables` there, or serve the camera page over HTTPS. The browser asks for camera access. Other stations can read updates over the restaurant LAN. The monitor requires a running server process and is unavailable on the serverless Vercel preview.
+
+1. Mount a fixed camera with the seats in view and start the camera. Under **Table zones**, draw a rectangle around the seating area of each table. Use IDs such as `mesa-1` and `mesa-2` to match the cashier's table numbers. Leave some background outside the zones for lighting correction.
+2. With the seats empty, capture an empty reference. Keep the camera page open during service. The browser saves the zone layout and discards the reference image when the camera stops. Recalibrate after moving the camera or rearranging the dining room.
+3. Check the manager view for **Empty**, **Occupied** or **Unknown**. A continuously occupied table without a matching order or staff acknowledgement prompts a check after 90 seconds. The cashier can mark it attended after visiting. A stale feed expires after eight seconds. Restarting the server clears its observations and acknowledgements.
+
+To rehearse without a camera, choose **Start synthetic demo**, toggle a table occupied, and wait for the eight-second demo reminder. Acknowledge service, then clear the table. The demo uses its own feed. No frames leave the browser and no OpenAI key is needed.
+
+The detector measures changes against an empty reference. Bags, moved chairs and local shadows can resemble seated guests. It cannot tell whether a server spoke to someone. Staff record the visit. The [restaurant trial](https://github.com/ResniDev/locotOS/issues/30) tracks accuracy under actual lunch-service conditions.
+
 ## Postgres storage
 
 Use the local Postgres demo on a laptop that needs to work without internet. The first start applies the migrations and opening seed to `data/postgres`. Subsequent starts reuse that directory. Existing SQLite data stays in its separate database.

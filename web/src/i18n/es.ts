@@ -20,6 +20,7 @@ export const es = {
     checkingSession: "Comprobando la sesión…",
     signingIn: "Ingresando…",
     openPurchases: "Abrir compras",
+    tables: "Monitor de mesas",
     backToManager: "Volver a gerencia",
     purchases: "Compras",
     demonstrationPin: "PIN de demostración",

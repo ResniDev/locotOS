@@ -27,7 +27,7 @@ app.get("/evidence/results", c => {
   return c.json({date,provider,model,metrics});
 });
 app.use("/assets/*",serveStatic({ root: "./dist" }));
-for (const route of ["/","/cashier","/kitchen","/bar","/manager","/manager/inventory/:id","/manager/purchase","/evidence"]) {
+for (const route of ["/","/cashier","/kitchen","/bar","/manager","/manager/inventory/:id","/manager/purchase","/manager/tables","/evidence"]) {
   app.get(route,serveStatic({ path: "./dist/index.html" }));
 }
 const server = serve({ fetch: app.fetch, hostname: "0.0.0.0", port }, ({ port }) => {

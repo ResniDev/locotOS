@@ -4,6 +4,8 @@ import { normalizeQuote } from "../shared/money.js";
 import type { Batch, MenuResponse, PricingResult, PurchaseResult, Role, SavedProposal, TicketStatus } from "../shared/contract.js";
 import { packagingId, products, suppliers, supplies } from "../shared/seed.js";
 import { SupplierOrders } from "./SupplierOrders.js";
+import TableMonitor from "./TableMonitor.js";
+import { TableReminders } from "./TableReminders.js";
 import { LanJoin } from "./LanJoin.js";
 import { HandoffNotice, SaleHandoff, SaleTiming, TicketAge, type TimedSale } from "./TicketTiming.js";
 import { LanguageProvider, useI18n } from "./src/i18n/index.js";
@@ -198,6 +200,7 @@ function Cashier() {
   return <section className="cashier-workspace"><div className="page-heading">
     <h1>{copy.heading}</h1><a className="cart-jump" href="#order-summary">{copy.cart} ↓</a>
     </div>{stale && <p className="notice" role="status">{copy.offline}</p>}{error && <p className="notice" role="alert">{copy.menuError}</p>}
+    {!hosted && <TableReminders/>}
     <form className="cashier-layout" onSubmit={submit}>
       <div className="panel menu-panel">
       <fieldset disabled={busy || !!pending}><legend>{copy.service}</legend><div className="fields">
@@ -735,7 +738,7 @@ function Manager() {
   const margin = (price:number,cost:number) => percent((price-cost) / price);
   return <div className="manager-workspace"><div className="page-heading"><h1>{shell.roles.manager}</h1><a className="button-link" href="/manager/purchase">{shell.openPurchases}</a></div>
     <ConnectionLabel status={connectivity.data}/>
-    <nav className="jump"><a href="#sales">{copy.sales}</a><a href="#inventory">{copy.inventory}</a><a href="#quotes">{messages.quotes.heading}</a><a href="#margins">{copy.margins}</a><a href="#purchases">{shell.purchases}</a>{!hosted && <a href="#lan-joins">{messages.lan.heading}</a>}</nav>
+    <nav className="jump">{!hosted && <a href="/manager/tables">{shell.tables}</a>}<a href="#sales">{copy.sales}</a><a href="#inventory">{copy.inventory}</a><a href="#quotes">{messages.quotes.heading}</a><a href="#margins">{copy.margins}</a><a href="#purchases">{shell.purchases}</a>{!hosted && <a href="#lan-joins">{messages.lan.heading}</a>}</nav>
     {stale && <p role="status">{copy.offline}</p>}
     <section id="sales"><h2>{copy.serviceSales}</h2><dl className="sales">
       <div><dt>{copy.revenue}</dt><dd>{money(data.live.revenue)}</dd></div><div><dt>{copy.orders}</dt><dd>{quantity(data.live.orderCount)}</dd></div>
@@ -874,6 +877,7 @@ function App() {
       }}><label>{shell.demonstrationPin}<input autoComplete="current-password" type="password" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} required value={pin} disabled={signingIn} onChange={e => setPin(e.target.value)}/></label>
       <button className="primary-wide" disabled={signingIn}>{signingIn ? shell.signingIn : shell.signIn}</button></form>{signInFailed && <p role="alert">{shell.signInError}</p>}
       <a href="/">{shell.changeStation}</a></section>
+      : activeRole === "manager" && !hosted && location.pathname === "/manager/tables" ? <div className="manager-workspace"><a href="/manager">{shell.backToManager}</a><TableMonitor/></div>
       : activeRole === "cashier" ? <Cashier/> : activeRole === "manager" ? location.pathname.includes("/inventory/") ? <Ledger/> : <Manager/> : <Station station={activeRole}/>}</main></>;
 }
 createRoot(document.getElementById("root")!).render(<LanguageProvider><App/></LanguageProvider>);

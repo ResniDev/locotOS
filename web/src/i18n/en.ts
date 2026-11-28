@@ -22,6 +22,7 @@ export const en = {
     checkingSession: "Checking your session…",
     signingIn: "Signing in…",
     openPurchases: "Open purchases",
+    tables: "Table monitor",
     backToManager: "Back to manager",
     purchases: "Purchases",
     demonstrationPin: "Demo PIN",

@@ -11,3 +11,5 @@ The purchase assistant extracts a batch, a budget, and a stock policy from the m
 The deterministic purchase engine calculates quantities, costs, and feasibility. A manager reviews and approves a proposal and records physical receipt separately. A manager reviews each extracted quote in the same form used for manual entry before applying it.
 
 The risks identified during development were fabricated values, ambiguous order references, incorrect quote units, stale inventory, and provider downtime. The application uses structured output validation, server-rendered cost comparisons, version checks at approval, and a manual fallback. [Responsible AI](RESPONSIBLE_AI.md) describes the data sent and evaluation status.
+
+The table monitor compares sampled pixels with a fixed-camera reference in the browser. The restaurant server receives table IDs and estimated states, matches dine-in orders, and times service reminders. A staff member checks on the table and records the visit.

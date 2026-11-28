@@ -6,7 +6,7 @@ export const mode = z.enum(["table", "takeaway"]);
 export const ticketStatus = z.enum(["pending", "in_preparation", "ready"]);
 export const orderStatus = z.enum(["open", "ready", "delivered"]);
 export const errorEnvelope = z.object({ error: z.object({
-  code: z.enum(["VALIDATION","UNAUTHENTICATED","FORBIDDEN_ROLE","FORBIDDEN_STATION","INSUFFICIENT_STOCK","IDEMPOTENCY_KEY_REUSED","INVALID_TRANSITION","STALE_INPUTS","NOT_FOUND","AI_UNAVAILABLE","INTERNAL"]),
+  code: z.enum(["VALIDATION","UNAUTHENTICATED","FORBIDDEN_ROLE","FORBIDDEN_STATION","INSUFFICIENT_STOCK","IDEMPOTENCY_KEY_REUSED","INVALID_TRANSITION","STALE_INPUTS","NOT_FOUND","AI_UNAVAILABLE","UNAVAILABLE","INTERNAL"]),
   message: z.string(), details: z.unknown().optional(),
 }) });
 export const event = z.object({

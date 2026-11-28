@@ -33,3 +33,13 @@ Try complete, ambiguous, infeasible, and out-of-scope requests in Spanish and En
 | 2:45–3:00 | Close with one impact figure and one evaluation result. |
 
 Each beat has a fallback: the manual quote form, a demo checkpoint, or the purchase form. Rehearse from the same opening snapshot twice to catch duplicate deductions. Before submission, run setup from a clean checkout, put the verified commands in the README, and capture a backup demo. Keep genuine commits throughout the event. In the AI-use declaration, describe development assistance and the manager-facing feature separately, including data sent, limitations, and human review.
+
+## Check the dining-room camera
+
+The browser samples one 160 × 120 frame per second. It compares each seat zone with the empty reference and uses the surrounding room to compensate for lighting changes. A two-second debounce filters brief changes. Test a stationary guest as well as an arrival and departure. A camera that issues fresh timestamps for a frozen image can defeat the feed check.
+
+Run `npx tsx evals/table-vision.ts` to measure the detector separately from capture, browser rendering and network time. On a Ryzen 7 5700U with Node 25.2.1, 1,000 synthetic 320 × 180 frames with 12 zones took 0.90 ms median and 1.43 ms at the 95th percentile.
+
+The [browser rehearsal](evals/table-camera-browser.py) starts a disposable restaurant server and supplies a generated video through Chromium's camera interface. With Python Playwright and Chrome or Chromium installed, run `npm run build` and `python evals/table-camera-browser.py`. It checks the live 90-second reminder from a second cashier session and the camera track's release on stop.
+
+For the field trial, have one staff member log the table number and time of each arrival, first visit and departure. Have another record the monitor state and reminder time. Compare occupied and empty intervals per table, count unknown intervals separately, and report missed visits and false reminders per service hour. Include bags on empty chairs, passing staff, occluded seats and afternoon lighting. Keep the log free of guest identifiers. Record the table layout and lighting conditions alongside the results in the [field trial](https://github.com/ResniDev/locotOS/issues/30).

@@ -1,0 +1,89 @@
+.table-monitor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.table-monitor-preview {
+  position: relative;
+  width: min(100%, 640px);
+  aspect-ratio: 4/3;
+  background: #202b2f;
+  overflow: hidden;
+}
+.table-monitor-preview video,
+.table-monitor-demo,
+.table-monitor-placeholder {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+.table-monitor-placeholder {
+  display: grid;
+  place-items: center;
+  color: white;
+}
+.table-monitor-zone {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid #fff;
+  background: #2228;
+  color: white;
+  padding: 0.2rem;
+  overflow: hidden;
+  pointer-events: none;
+}
+.table-monitor-zone.empty {
+  border-color: #4de69b;
+}
+.table-monitor-zone.occupied {
+  border-color: #ffbe55;
+}
+.table-monitor-zone.unknown {
+  border-color: #ddd;
+}
+.table-monitor-toggle {
+  display: inline-flex;
+  gap: 0.3rem;
+  margin-right: 1rem;
+}
+.table-zone-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+.table-zone-fields label {
+  display: grid;
+  gap: 0.2rem;
+}
+.table-zone-fields input {
+  width: 7rem;
+}
+.table-monitor-list {
+  padding-left: 1.25rem;
+}
+.table-monitor-list li {
+  margin: 0.5rem 0;
+}
+.table-monitor-list button {
+  margin-left: 0.5rem;
+}
+.table-reminder {
+  color: #a63b12;
+}
+
+.table-monitor-demo {
+  image-rendering: pixelated;
+}
+.table-monitor details {
+  margin: 1rem 0;
+}
+.table-monitor details > fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.table-monitor-preview {
+  touch-action: none;
+}
