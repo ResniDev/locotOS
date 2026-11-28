@@ -1,15 +1,13 @@
 # locotOS
 
-Plan de producto para la Silpanchería El Valle, caso del Hackathon Cochabamba 2026. Cuando sube la carne y entran varios pedidos a la vez, Caja necesita saber cuánto cobrar, Cocina y Barra qué preparar, y Administración cuántas porciones puede seguir vendiendo.
+locotOS is a product plan for Silpanchería El Valle in the Cochabamba 2026 Hackathon. When beef prices rise during lunch service, the cashier needs an accurate total, the kitchen and bar need separate tickets, and the manager needs to know whether the restaurant can afford to serve the same orders again.
 
-**Estado actual · planificación.** Este repositorio contiene documentación en español. La instalación y la ejecución se documentarán cuando exista la primera versión funcional.
+**Current status:** planning documents only. Installation and run instructions will accompany the first working version.
 
-| Para… | Leer |
+| Document | What you can find there |
 |---|---|
-| Entender el reto y reproducir el caso del jurado | [Contexto y escenario oficial](CONTEXT.md) |
-| Elegir qué construir primero y comprobar el resultado | [Funciones y criterios de aceptación](FEATURES.md) |
-| Recuperar las propuestas discutidas con Astra | [Ideas y decisiones de alcance](IDEAS.md) |
-| Acordar cómo desarrollar, evaluar y presentar | [Guía de buenas prácticas](BEST_PRACTICES.md) |
-| Colaborar como agente en este repositorio | [Instrucciones para agentes](AGENTS.md) |
-
-La demo prevista sigue una cotización desde el proveedor hasta una decisión de compra. El jurado podrá cambiar el presupuesto y comprobar qué propuesta resulta viable con el inventario disponible.
+| [Challenge context](CONTEXT.md) | The organizer's live scenario, expected balances, margins, and submission requirements |
+| [Features](FEATURES.md) | The planned MVP and the checks that define success |
+| [Design ideas](IDEAS.md) | Astra discussion notes, scope decisions, and experiments worth revisiting |
+| [Best practices](BEST_PRACTICES.md) | Order integrity, local operation, AI evaluation, and demo rehearsal |
+| [Agent instructions](AGENTS.md) | How to choose a source, edit the right file, and verify a change |

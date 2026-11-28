@@ -1,25 +1,30 @@
-# Guía de buenas prácticas
+# Engineering and demo guide
 
-## Diseñar alrededor del turno
+## Keep the restaurant running locally
 
-Como arquitectura de partida, usar una laptop con una API local y SQLite como única autoridad para los pedidos. Caja, Cocina, Barra y Administración pueden ser vistas de navegador. Servir los recursos visuales desde la laptop. Comprobar por separado el corte de internet y la pérdida de conexión con esa laptop. En el segundo caso, mostrar el estado de desconexión y conservar el pedido sin confirmarlo hasta conocer el resultado de la API.
+The proposed architecture uses one laptop running a local API and SQLite, with browser views for the cashier, kitchen, bar, and manager. Serve interface assets locally. Test a loss of internet while the local network still works. Then disconnect a station from the laptop. It should show that confirmation is pending and recover the result from the API before retrying a sale.
 
-## Proteger cada venta
+## Protect each sale
 
-- Aceptar el pedido en una transacción corta que compruebe disponibilidad y registre cabecera, líneas, comandas y movimientos de inventario. Usar una clave de idempotencia para recuperar la misma venta ante un doble clic o una respuesta perdida.
-- Si dos cajas intentan vender la última porción, volver a comprobar el stock dentro de la transacción. Verificar que solo una venta se confirme y que el saldo sea válido.
-- Normalizar compras a g, ml o unidades antes de aplicar recetas. Conservar precisión decimal y redondear al presentar el resultado. Para el margen usar (precio de venta − costo de receta) / precio de venta. Etiquetar la contribución en Bs por separado.
-- Guardar el precio y el costo vigentes de cada línea al aceptar la venta. Mantener fecha y proveedor de las cotizaciones para poder explicar por qué cambia el margen actual.
-- Aplicar permisos en la API. Caja confirma pedidos, Cocina y Barra actualizan sus comandas y Administración revisa cotizaciones y planes.
+- In one short transaction, check availability and record the order, lines, station tickets, and inventory movements. An idempotency key lets a client recover an accepted order after a double click or lost response.
+- Have two cashiers compete for the last portion. Check availability inside the transaction and verify that exactly one sale succeeds.
+- Normalize purchase costs to grams, milliliters, or units. Use exact decimal arithmetic and round for display after aggregation. Calculate margin as (selling price − recipe cost) / selling price, displayed as a percentage. Show contribution per dish separately in Bs.
+- Snapshot line prices and costs when accepting each sale. Keep the date and supplier of each quote so the manager can trace a change in current margin.
+- Enforce permissions at the API. Cashiers confirm sales, kitchen and bar staff update their own tickets, and managers review quotes and proposals.
 
-## Hacer comprobable la IA
+## Evaluate the assistant fairly
 
-El modelo extrae objetivo, canasta, presupuesto y restricciones. El motor comprueba los ingredientes y devuelve faltantes, costos y viabilidad. La pantalla toma sus cifras de ese resultado. Ante una intención ambigua, pedir la aclaración mínima. Ante un fallo del proveedor, ofrecer el formulario equivalente con los campos ya confirmados e indicar el método utilizado.
+Give the form and the assistant the same inventory, recipes, prices, and constraints. The assistant extracts intent and asks for missing information. The calculation engine supplies the quantities, costs, and feasibility shown on screen. If the model is unavailable, retain confirmed fields and open the equivalent form. Label which method produced the result.
 
-Evaluar una solicitud completa, otra ambigua y otra inviable con el mismo inventario y motor. Registrar restricciones interpretadas, aclaraciones, errores, tiempo y costo observado por consulta. Publicar también los casos en que el formulario resulte más rápido. La revisión humana debe preceder cualquier cambio operativo.
+Try one complete request, one ambiguous request, and one infeasible request. Record interpreted constraints, clarification turns, errors, elapsed time, and measured model cost. Include cases where the form is faster. Require manager review before a proposal changes operations.
 
-## Preparar la demostración
+## Rehearse the three-minute demo
 
-1. Validar primero una venta mixta y sus comandas. Después verificar los tres pedidos concurrentes, los ocho envases, las dos alertas y los márgenes de referencia. Repetir desde la misma apertura para detectar descuentos duplicados.
-2. Ensayar tres minutos: dedicar los primeros 30 segundos al alza de la carne, 60 segundos a los pedidos y las comandas, 35 segundos a stock y márgenes y 55 segundos a comparar la recomendación y cambiar el presupuesto.
-3. Antes de entregar, ejecutar la instalación desde una copia limpia, completar el README con los comandos probados y preparar las capturas o el video. Conservar commits reales durante el evento. En la declaración de IA distinguir la ayuda al equipo de la IA que usa el administrador, documentando datos enviados, límites y revisión humana.
+| Elapsed time | What the judges see |
+|---|---|
+| 0:00–0:30 | Enter the higher beef quote and show the affected dishes. |
+| 0:30–1:30 | Accept the three orders and advance kitchen and bar tickets independently. |
+| 1:30–2:05 | Check the eight containers used, the two low-stock alerts, and the updated margins. |
+| 2:05–3:00 | Compare minimum-stock replenishment with the next-batch request. Change the budget from 80 to 110 Bs. |
+
+Rehearse from the same opening snapshot twice to catch duplicate deductions. Before submission, run setup from a clean checkout, put the verified commands in the README, and capture a backup demo. Keep genuine commits throughout the event. In the AI-use declaration, describe development assistance and the manager-facing feature separately, including data sent, limitations, and human review.

@@ -1,16 +1,16 @@
-# Ideas de Astra y decisiones de alcance
+# Ideas from the Astra discussions
 
-Las conversaciones exploraron dos enfoques. TURNO se centraba en las decisiones del administrador ante un cambio de precios. PASE («Que nada se te pase») seguía el servicio desde que llega una mesa hasta que sale una bandeja. locotOS conserva la compra para la siguiente tanda como primera demostración porque usa las tres ventas que el jurado acaba de observar y permite comprobar la respuesta variando una sola condición.
+TURNO explored the manager's response to a price increase. PASE followed service from a guest arriving to a tray leaving the kitchen. For locotOS, the first demonstration centers on buying for another batch. The judges can watch the original three sales, change just the budget, and check the resulting advice.
 
-| Idea | Decisión | Prueba que justificaría incorporarla |
+| Idea | Decision | What would make it useful |
 |---|---|---|
-| ¿Aguantamos otra hora pico? | Seleccionada para el MVP | Comparar 80 y 110 Bs sobre la misma canasta. La decisión cambia al cruzar el mínimo verificable de 108,72 Bs. |
-| La última porción | Primera ampliación | Traducir existencias en porciones alternativas e identificar el insumo limitante de cada plato. |
-| El silpancho no sube | Segundo escenario del asistente | Preguntar si «mantener margen» significa Bs por plato o porcentaje. Para recuperar 16,48 Bs en la canasta vendiendo seis trancapechos futuros con un alza máxima de 1 Bs y los demás precios fijos, aún faltan 10,48 Bs. |
-| Mesa que espera | Experimento de cámara | En una zona delimitada, detectar presencia sin pedido abierto y permitir que Caja revise el aviso. Ensayar oclusiones y mesas ya atendidas sin identificar personas ni guardar video. |
-| Ojo al pase | Experimento de bandeja | Contrastar una foto con la comanda, por ejemplo detectar una soda visible cuando se pidieron dos. Medir falsas alarmas con bandejas reales y permitir «no se distingue». |
-| Todo junto | Alternativa de coordinación | Avisar si Cocina termina mientras Barra sigue pendiente y medir si disminuye la espera entre ambas entregas. |
-| Merma en una captura | Alternativa de registro | Extraer insumo, cantidad y unidad de una nota. El encargado corrige y confirma antes de registrar la pérdida. |
-| La merma tiene firma | Investigación posterior | Con conteos físicos y trazabilidad suficientes, contrastar uso teórico y merma registrada. Las seis mermas históricas solo permiten formular hipótesis. |
+| Can we handle another lunch rush? | Selected for the MVP | Repeat the same batch at budgets of 80 and 110 Bs. Feasibility changes at the calculated minimum of 108.72 Bs. |
+| The last portion | First extension | Translate stock into alternative portions and show which ingredient limits each dish. |
+| Keep the silpancho price fixed | Second assistant scenario | Clarify whether “keep my margin” means currency per dish or a percentage. With all other prices fixed, raising six future trancapechos by at most 1 Bs each recovers only 6 Bs of the 16.48 Bs loss. |
+| A table is waiting | Camera experiment | Flag an occupied table with no open order for cashier review. Test occlusion and already-served tables while avoiding identification and video retention. |
+| Check the tray | Tray-photo experiment | Flag one visible soda when the ticket calls for two. Measure false alarms on real trays and allow an inconclusive result when items are obscured. |
+| Serve everything together | Station coordination option | Alert staff when the kitchen finishes while drinks are pending. Measure the gap between food and drink handoff. |
+| Capture a waste note | Data-entry option | Extract ingredient, quantity, and unit from a note. The operator reviews the fields before recording the loss. |
+| Investigate unexplained waste | Later investigation | Compare theoretical use with physical counts and waste records. The six historical waste entries can suggest hypotheses for investigation. |
 
-La predicción de demanda queda para cuando existan varias jornadas comparables. Los tres tickets históricos pertenecen a un único día. Las decisiones sobre cámaras, modelos y proveedores dependen de pruebas con material autorizado, conectividad y tiempo disponibles.
+Demand forecasting needs multiple comparable shifts. The three historical tickets come from a single day. Revisit camera or model choices once the team can test them with authorized material, actual connectivity, and the time available.
