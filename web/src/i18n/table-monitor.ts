@@ -1,4 +1,50 @@
+import type { Language } from "./index.js";
+
+const es = {
+  title: "Monitor de mesas",
+  intro:
+    "Mantén la cámara fija. Calibra con todas las mesas marcadas vacías. Las imágenes quedan en este dispositivo; solo se envían estados de mesa al servicio local.",
+  start: "Iniciar cámara",
+  stop: "Detener monitor",
+  demo: "Iniciar demostración sintética",
+  calibrate: "Capturar referencia vacía",
+  calibrated: "Referencia vacía capturada",
+  needsReference: "Captura una referencia vacía antes de monitorear.",
+  badReference: "La referencia no sirve para estas mesas. Revisa la vista y la iluminación y vuelve a capturarla:",
+  cameraError:
+    "Cámara no disponible. Usa un contexto seguro (localhost o HTTPS) y permite el acceso a la cámara.",
+  disconnected: "La cámara se detuvo. El estado de las mesas es desconocido.",
+  serviceError:
+    "Servicio de mesas no disponible u otra cámara está publicando. Los estados se ocultan hasta recuperar la conexión.",
+  zones: "Zonas de mesas",
+  zoneHelp:
+    "Edita cada rectángulo como fracción de la imagen (0–1). Mantén todo el rectángulo dentro de la imagen y usa IDs únicos. Recalibra si cambia la cámara o la escena.",
+  id: "ID de mesa",
+  x: "Izquierda",
+  y: "Arriba",
+  width: "Ancho",
+  height: "Alto",
+  invalid: "Corrige las zonas inválidas o duplicadas antes de monitorear.",
+  table: "Mesa",
+  state: "Estado",
+  empty: "Vacía",
+  occupied: "Ocupada",
+  unknown: "Desconocida",
+  confirm: "Confirmar atención",
+  due: "Recordatorio de atención",
+  confirmed: "Atención confirmada",
+  source: "Fuente",
+  live: "Cámara",
+  demoSource: "Demostración sintética",
+  stopped: "Detenido",
+  demoHelp: "Alterna una mesa sintética ocupada para probar el detector.",
+  reset: "Restablecer zonas",
+  loading: "Esperando estados de mesas…",
+  localState: "Detector",
+};
+
 export const tableMonitorMessages = {
+  es,
   en: {
     title: "Table monitor",
     intro:
@@ -40,46 +86,4 @@ export const tableMonitorMessages = {
     loading: "Waiting for table states…",
     localState: "Detector",
   },
-  es: {
-    title: "Monitor de mesas",
-    intro:
-      "Mantén la cámara fija. Calibra con todas las mesas marcadas vacías. Las imágenes quedan en este dispositivo; solo se envían estados de mesa al servicio local.",
-    start: "Iniciar cámara",
-    stop: "Detener monitor",
-    demo: "Iniciar demostración sintética",
-    calibrate: "Capturar referencia vacía",
-    calibrated: "Referencia vacía capturada",
-    needsReference: "Captura una referencia vacía antes de monitorear.",
-    badReference: "La referencia no sirve para estas mesas. Revisa la vista y la iluminación y vuelve a capturarla:",
-    cameraError:
-      "Cámara no disponible. Usa un contexto seguro (localhost o HTTPS) y permite el acceso a la cámara.",
-    disconnected: "La cámara se detuvo. El estado de las mesas es desconocido.",
-    serviceError:
-      "Servicio de mesas no disponible u otra cámara está publicando. Los estados se ocultan hasta recuperar la conexión.",
-    zones: "Zonas de mesas",
-    zoneHelp:
-      "Edita cada rectángulo como fracción de la imagen (0–1). Mantén todo el rectángulo dentro de la imagen y usa IDs únicos. Recalibra si cambia la cámara o la escena.",
-    id: "ID de mesa",
-    x: "Izquierda",
-    y: "Arriba",
-    width: "Ancho",
-    height: "Alto",
-    invalid: "Corrige las zonas inválidas o duplicadas antes de monitorear.",
-    table: "Mesa",
-    state: "Estado",
-    empty: "Vacía",
-    occupied: "Ocupada",
-    unknown: "Desconocida",
-    confirm: "Confirmar atención",
-    due: "Recordatorio de atención",
-    confirmed: "Atención confirmada",
-    source: "Fuente",
-    live: "Cámara",
-    demoSource: "Demostración sintética",
-    stopped: "Detenido",
-    demoHelp: "Alterna una mesa sintética ocupada para probar el detector.",
-    reset: "Restablecer zonas",
-    loading: "Esperando estados de mesas…",
-    localState: "Detector",
-  },
-};
+} satisfies Record<Language, typeof es>;

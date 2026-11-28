@@ -323,10 +323,13 @@ export function createApp(
       return {
         stateVersion: await version(db), live, sales: await Promise.all(sales.map(readSale)),
         historicalOrders: (await db.prepare<[],string>("SELECT data FROM historical_orders ORDER BY id").pluck().all()).map(value => JSON.parse(value)),
-        inventory: inventory.sort((a,b) => Number(b.onHand<b.minimum)-Number(a.onHand<a.minimum)).map(supply => ({
-          ...supply, reconciled: supply.opening - (sold.get(supply.id) ?? 0) + (received.get(supply.id) ?? 0) === supply.onHand,
-        })),
-        batchCoverage: used.length ? Math.min(...used.map(line => Math.floor(inventory.find(s => s.id === line.supplyId)!.onHand / line.qty))) : null,
+        inventory: inventory.sort((a,b) => Number(b.onHand<b.minimum)-Number(a.onHand<a.minimum)).map(supply => {
+          const perBatch = sold.get(supply.id);
+          return {
+            ...supply, reconciled: supply.opening - (perBatch ?? 0) + (received.get(supply.id) ?? 0) === supply.onHand,
+            batchCoverage: perBatch ? Math.floor(supply.onHand / perBatch) : null,
+          };
+        }),
         suppliers, margins: products.map(product => ({
           id: product.id, name: product.name, price: product.price, currentCost: recipeCost(product.recipe,costs), previousCost: recipeCost(product.recipe,oldCosts),
         })),
