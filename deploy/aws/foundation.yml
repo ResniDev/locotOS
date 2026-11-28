@@ -7,7 +7,9 @@ Parameters:
     Description: Existing token.actions.githubusercontent.com provider in this account
   GitHubRepository:
     Type: String
-    Default: ResniDev/locotOS
+    # The repository uses immutable OIDC subjects, so the token's sub carries owner and repository IDs.
+    # Confirm with: gh api repos/ResniDev/locotOS/actions/oidc/customization/sub
+    Default: ResniDev@249791747/locotOS@1475237911
   ServiceStackName:
     Type: String
     Default: locotos-service
