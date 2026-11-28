@@ -192,6 +192,39 @@ test("ten concurrent submissions with one key create one order and one set of mo
 });
 
 
+test("the lagging station sees a mixed order first until both tickets are ready", async () => {
+  await request("/sales", "cashier", {
+    idempotencyKey: "earlier-drinks", mode: "takeaway", lines: [{ productId: "PROD-05", qty: 1 }],
+  });
+  const mixed = (await request("/sales", "cashier", sales[0])).data;
+  const kitchen = mixed.tickets.find((ticket: { station: string }) => ticket.station === "kitchen");
+  const bar = mixed.tickets.find((ticket: { station: string }) => ticket.station === "bar");
+  const ledger = await request("/inventory/INS-01/ledger", "manager");
+  const barQueue = async () => (await request("/tickets?station=bar", "bar")).data;
+  const markReady = async (id: number, station: "kitchen" | "bar") => {
+    expect((await request(`/tickets/${id}/transition`, station, { to: "in_preparation", expectedStatus: "pending" })).status).toBe(200);
+    expect((await request(`/tickets/${id}/transition`, station, { to: "ready", expectedStatus: "in_preparation" })).status).toBe(200);
+  };
+
+  expect((await barQueue())[0]).toMatchObject({ saleNumber: 101, peerReadyAt: null });
+  await markReady(kitchen.id, "kitchen");
+  const open = (await request("/sales/by-key/" + sales[0].idempotencyKey, "cashier")).data;
+  expect(open).toMatchObject({ status: "open" });
+  const kitchenReadyAt = open.tickets.find((ticket: { id: number }) => ticket.id === kitchen.id).readyAt;
+  expect(kitchenReadyAt).toEqual(expect.any(String));
+  expect((await barQueue())[0]).toMatchObject({
+    id: bar.id, saleNumber: mixed.number, pendingAt: mixed.at, status: "pending", peerReadyAt: kitchenReadyAt,
+  });
+
+  await markReady(bar.id, "bar");
+  const finished = (await request("/manager/summary", "manager")).data.sales[1];
+  expect(finished).toMatchObject({ status: "ready", tickets: [
+    { id: kitchen.id, readyAt: kitchenReadyAt }, { id: bar.id, readyAt: expect.any(String) },
+  ] });
+  expect((await barQueue())[0]).toMatchObject({ saleNumber: 101 });
+  expect(await request("/inventory/INS-01/ledger", "manager")).toEqual(ledger);
+});
+
 test("assistant shares the calculator and carries confirmed fields into fallback", async () => {
   await request("/quotes","manager",quote);
   for (const sale of sales) await request("/sales","cashier",sale);

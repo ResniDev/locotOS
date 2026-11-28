@@ -25,7 +25,7 @@
     "total": 208000000,
     "cost": 89520000,
     "stateVersion": 2,
-    "at": "2026-11-28T07:11:07.930Z",
+    "at": "2026-11-28T14:47:57.590Z",
     "status": "open",
     "lines": [
       {
@@ -45,12 +45,14 @@
       {
         "id": 1,
         "station": "kitchen",
-        "status": "pending"
+        "status": "pending",
+        "readyAt": null
       },
       {
         "id": 2,
         "station": "bar",
-        "status": "pending"
+        "status": "pending",
+        "readyAt": null
       }
     ]
   }

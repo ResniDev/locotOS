@@ -7,7 +7,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { expect, test } from "vitest";
 import { createApp, demoPins } from "./app.js";
 import { openEmbeddedPostgres } from "./postgres.js";
-import { ledgerResponse, menuResponse, purchaseResult, saleResponse, savedProposal, type Role } from "../shared/contract.js";
+import { ledgerResponse, menuResponse, purchaseResult, saleResponse, savedProposal, ticketList, type Role } from "../shared/contract.js";
 
 test("Postgres stores the official scenario atomically under the restricted runtime role", async () => {
   const directory = await mkdtemp(join(tmpdir(), "locotos-postgres-test-"));
@@ -97,9 +97,18 @@ test("Postgres stores the official scenario atomically under the restricted runt
     for (const ticket of [kitchen,bar]) {
       expect((await request(`/tickets/${ticket.id}/transition`,ticket.station,{ to:"in_preparation",expectedStatus:"pending" })).status).toBe(200);
       expect((await request(`/tickets/${ticket.id}/transition`,ticket.station,{ to:"ready",expectedStatus:"in_preparation" })).status).toBe(200);
-      if (ticket === kitchen) expect((await mixedSale()).status).toBe("open");
+      if (ticket === kitchen) {
+        const waiting = await mixedSale();
+        const kitchenReadyAt = waiting.tickets.find(item => item.id === kitchen.id)?.readyAt;
+        expect(waiting.status).toBe("open");
+        expect(kitchenReadyAt).toEqual(expect.any(String));
+        const queue = ticketList.parse((await request("/tickets?station=bar","bar")).data);
+        expect(queue[0]).toMatchObject({ id:bar.id,status:"pending",peerReadyAt:kitchenReadyAt });
+      }
     }
-    expect((await mixedSale()).status).toBe("ready");
+    expect(await mixedSale()).toMatchObject({ status:"ready",tickets:[
+      { status:"ready",readyAt:expect.any(String) }, { status:"ready",readyAt:expect.any(String) },
+    ] });
     expect(await request(`/sales/${mixed.number}/deliver`,"cashier",{})).toMatchObject({ status:200,data:{ status:"delivered" } });
     expect(await request("/inventory/INS-01/ledger","manager")).toEqual(before);
 

@@ -5,6 +5,7 @@ import type { Batch, MenuResponse, PricingResult, PurchaseResult, Role, SavedPro
 import { packagingId, products, suppliers, supplies } from "../shared/seed.js";
 import { SupplierOrders } from "./SupplierOrders.js";
 import { LanJoin } from "./LanJoin.js";
+import { HandoffNotice, SaleHandoff, SaleTiming, TicketAge, type TimedSale } from "./TicketTiming.js";
 import { LanguageProvider, useI18n } from "./src/i18n/index.js";
 import { cashierMessages } from "./src/i18n/cashier.js";
 import wordmark from "./assets/locotos-wordmark.png";
@@ -44,11 +45,19 @@ function useResource<T>(path: string, eventType?: string) {
     }
   },[path]);
   useEffect(() => {
-    void refresh();
     if (hosted) {
-      const polling = setInterval(() => void refresh(), 10_000);
-      return () => clearInterval(polling);
+      const serviceQueue = path === "/menu" || path === "/sales" || path.startsWith("/tickets?");
+      const interval = serviceQueue ? 1_500 : 10_000;
+      let stopped = false;
+      let next: ReturnType<typeof setTimeout>;
+      const poll = async () => {
+        await refresh();
+        if (!stopped) next = setTimeout(poll, interval);
+      };
+      void poll();
+      return () => { stopped = true; clearTimeout(next); };
     }
+    void refresh();
     const events = new EventSource("/api/events");
     let seenVersion: string | undefined;
     let silence: ReturnType<typeof setTimeout>;
@@ -69,7 +78,7 @@ function useResource<T>(path: string, eventType?: string) {
     events.addEventListener("heartbeat", message => { alive(); versionSeen(message.data); });
     events.onerror = () => setStale(true);
     return () => { clearTimeout(silence); events.close(); };
-  },[refresh,eventType]);
+  },[refresh,path,eventType]);
   return { data,error,stale,refresh };
 }
 
@@ -87,7 +96,7 @@ function saleKey() {
 }
 type Shortage = { supplyId:string; needed:number; available:number };
 type Accepted = { number:number; total:number };
-type Order = Accepted & { mode:string; table:number|null; status:"open"|"ready"|"delivered"; tickets:{ station:"kitchen"|"bar"; status:TicketStatus }[] };
+type Order = Accepted & TimedSale & { mode:string; table:number|null; status:"open"|"ready"|"delivered" };
 const supplyById = (id:string) => supplies.find(s => s.id === id)!;
 type CashierFailure = "insufficientStock" | "forbidden" | "conflictingKey" | "rejected" | "retry" | "storageError" | "deliveryError";
 
@@ -245,12 +254,17 @@ function Cashier() {
     {orders.data?.every(order => order.status === "delivered") && <p>{empty}</p>}
     <ul className="rows accepted-orders">{orders.data?.filter(order => order.status !== "delivered").map(order => <li key={order.number}>
       <span>{messages.station.order(String(order.number))} · {order.table ? tableLabel(quantity(order.table)) : takeaway} · {copy.status[order.status]}
-        <small>{order.tickets.map(t => `${messages.shell.roles[t.station]}: ${messages.station.status[t.status]}`).join(" · ")}</small></span>
+        <small>{order.tickets.map(t => `${messages.shell.roles[t.station]}: ${messages.station.status[t.status]}`).join(" · ")}</small>
+        <SaleHandoff sale={order}/>
+      </span>
       {order.status === "ready" && <button disabled={busy} onClick={() => void api(`/sales/${order.number}/deliver`,{}).then(orders.refresh,() => setResult("deliveryError"))}>{copy.deliver}</button>}
     </li>)}</ul></section></section>;
 }
 
-type Ticket = { id:number; saleNumber:number; status:TicketStatus; mode:"table"|"takeaway"; table:number|null; pendingAt:string; lines:{ qty:number; name:string }[] };
+type Ticket = {
+  id:number; saleNumber:number; status:TicketStatus; mode:"table"|"takeaway"; table:number|null;
+  pendingAt:string; readyAt:string|null; peerReadyAt?:string|null; lines:{ qty:number; name:string }[];
+};
 const nextStatus = { pending:"in_preparation", in_preparation:"ready" } as const;
 function Station({ station }: { station:"kitchen"|"bar" }) {
   const { messages, productName, quantity } = useI18n();
@@ -259,11 +273,6 @@ function Station({ station }: { station:"kitchen"|"bar" }) {
   const [failure,setFailure] = useState<"changedTicket" | "forbidden" | "missingTicket" | "transitionError">();
   const [busy,setBusy] = useState<number>();
   const [undo,setUndo] = useState<{ id:number; from:TicketStatus; to:TicketStatus }>();
-  const [now,setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()),60_000);
-    return () => clearInterval(timer);
-  },[]);
   useEffect(() => {
     if (!undo) return;
     const expire = setTimeout(() => setUndo(undefined),10_000);
@@ -282,11 +291,11 @@ function Station({ station }: { station:"kitchen"|"bar" }) {
   }
   const card = (ticket: Ticket) => {
     const { status } = ticket;
-    const minutes = Math.max(0,Math.floor((now - Date.parse(ticket.pendingAt)) / 60_000));
     const number = String(ticket.saleNumber);
     const action = status === "pending" ? copy.start : copy.markReady;
     return <article className="ticket" key={ticket.id}><header><h3>{copy.order(number)}</h3><span className={`ticket-status ${status}`}>{copy.status[status]}</span></header>
-    <p>{ticket.mode === "table" && ticket.table !== null ? copy.table(quantity(ticket.table)) : copy.takeaway} · {copy.elapsed(quantity(minutes))}</p>
+    <p>{ticket.mode === "table" && ticket.table !== null ? copy.table(quantity(ticket.table)) : copy.takeaway} · <TicketAge pendingAt={ticket.pendingAt} readyAt={ticket.readyAt}/></p>
+    {status !== "ready" && ticket.peerReadyAt && <HandoffNotice readyAt={ticket.peerReadyAt} readyStation={station === "bar" ? "kitchen" : "bar"}/>}
     <ul>{ticket.lines.map((line,i) => {
       const id = products.find(product => product.name === line.name)?.id;
       return <li key={i}>{quantity(line.qty)} × {id ? productName(id,line.name) : line.name}</li>;
@@ -313,7 +322,7 @@ type Summary = {
   inventory:(Supply & { reconciled:boolean })[]; suppliers:{ id:string; name:string }[];
   margins:{ id:string; name:string; price:number; previousCost:number; currentCost:number }[];
   historicalOrders:{ id:string; mode:string }[];
-  sales:{ number:number; total:number; cost:number }[];
+  sales:(TimedSale & { number:number; total:number; cost:number })[];
   productsSold:{ productId:string; qty:number }[];
   batchCost:number; previousBatchCost:number; packagingCost:number; batchCoverage:number|null;
 };
@@ -731,7 +740,10 @@ function Manager() {
     <section id="sales"><h2>{copy.serviceSales}</h2><dl className="sales">
       <div><dt>{copy.revenue}</dt><dd>{money(data.live.revenue)}</dd></div><div><dt>{copy.orders}</dt><dd>{quantity(data.live.orderCount)}</dd></div>
       <div><dt>{copy.recordedContribution}</dt><dd>{money(data.live.contribution)}</dd></div>
-    </dl><ul>{data.sales.map(s => <li key={s.number} id={`sale-${s.number}`}>{messages.station.order(String(s.number))} · {money(s.total)}</li>)}</ul>
+    </dl><ul>{data.sales.map(s => <li key={s.number} id={`sale-${s.number}`}>
+      {messages.station.order(String(s.number))} · {money(s.total)}
+      <SaleTiming sale={s}/>
+    </li>)}</ul>
     <ul aria-label={copy.sold}>{data.productsSold.map(p => <li key={p.productId}>{quantity(p.qty)} × {productName(p.productId,data.margins.find(m => m.id === p.productId)?.name ?? p.productId)}</li>)}</ul>
     <details><summary>{copy.history}</summary><p>{copy.historyNote}</p><ul>{data.historicalOrders.map(o => <li key={o.id}>{o.id} · {copy.delivered}</li>)}</ul></details></section>
     <section id="inventory"><h2>{copy.inventory}</h2>{data.batchCoverage !== null && <p>{copy.coverage} · {quantity(data.batchCoverage)}</p>}<div className="scroll"><table>
