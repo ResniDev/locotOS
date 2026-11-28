@@ -163,6 +163,8 @@ textarea + button, label:has(textarea) + button { margin-top: .65rem; }
 .menu-list > li:last-child { padding-bottom: 0; }
 .product { display: flex; justify-content: space-between; align-items: center; gap: .85rem; }
 .product-heading, .order-meta, .chip-group { display: flex; align-items: baseline; flex-wrap: wrap; gap: .35rem .65rem; }
+.product > div:first-child { flex: 1; min-width: 0; }
+.product-heading { justify-content: space-between; }
 .product-price { color: var(--ink); font-size: .85rem; font-weight: 650; white-space: nowrap; }
 .stock-info { display: flex; align-items: baseline; flex-wrap: wrap; gap: .24rem .48rem; }
 .info-chip, .stock-pill, .ticket-status { display: inline-flex; align-items: center; gap: .4rem; color: var(--muted); font-size: .85rem; font-weight: 650; line-height: 1.4; }
@@ -173,13 +175,15 @@ textarea + button, label:has(textarea) + button { margin-top: .65rem; }
 .section-heading { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; column-gap: .65rem; margin-bottom: .47rem; }
 .section-heading h2 { margin: 0; }
 .menu-note { font-size: .9rem; }
-.stepper { display: flex; align-items: stretch; flex: 0 0 auto; gap: .25rem; }
+.stepper { display: flex; align-items: stretch; flex: 0 0 auto; }
+.stepper > * { border-radius: 0; }
+.stepper input { border-inline: 0; }
 .stepper input { width: 3rem; padding-inline: .2rem; text-align: center; appearance: textfield; }
 .stepper input::-webkit-inner-spin-button { appearance: none; }
 .stepper button { min-width: 2.75rem; padding-inline: .4rem; font-size: 1.22rem; }
 .cart-lines li, .accepted-orders li { display: flex; justify-content: space-between; align-items: center; gap: .6rem; padding: .7rem 0; }
 .cart-lines strong { white-space: nowrap; }
-.cart-total { border-top: 1px solid var(--line); padding-top: .85rem; margin-top: .8rem; font-size: 1.3rem; }
+.cart-total { border-top: 3px double var(--muted); padding-top: .85rem; margin-top: .8rem; font-size: 1.3rem; }
 .notice { margin: .7rem 0; padding: .65rem .8rem; background: var(--subtle); border-left: 3px solid var(--accent); border-radius: .25rem; }
 .notice-success { color: var(--ready); border-color: var(--ready); }
 .warning,[role="alert"] { color: var(--danger); font-weight: 650; }
@@ -195,7 +199,9 @@ textarea + button, label:has(textarea) + button { margin-top: .65rem; }
   padding-block: 1rem;
 }
 .ticket header { grid-column: 1; grid-row: 1; }
-.ticket h3 { margin-bottom: .25rem; }
+.ticket h3 { font-size: 1.45rem; margin-bottom: .25rem; }
+.ticket li { display: flex; gap: .6rem; font-weight: 600; }
+.ticket-quantity { flex: none; color: var(--accent); }
 .ticket p { grid-column: 1; grid-row: 2; margin: 0; font-size: .87rem; color: var(--muted); }
 .ticket ul { grid-column: 2; grid-row: 1 / 3; margin: 0; list-style: none; padding: 0; line-height: 1.6; }
 .ticket-actions { grid-column: 3; grid-row: 1 / 3; display: flex; flex-wrap: wrap; gap: .4rem; }
@@ -210,26 +216,26 @@ textarea + button, label:has(textarea) + button { margin-top: .65rem; }
 .evidence-workspace { padding: var(--panel-space) var(--gutter); }
 .cashier-workspace > .page-heading, .station-workspace > .page-heading,
 .manager-workspace > .page-heading, .manager-overview, .signin {
+  --cloth: clamp(2rem, 8vw, 7rem);
   position: relative;
-  background: var(--navy);
-  color: white;
   margin: 0;
-  padding: clamp(1.4rem, 3vw, 2.6rem) var(--gutter);
-  padding-left: calc(var(--gutter) + .8rem);
+  padding: clamp(1.5rem, 3vw, 3rem) calc(var(--gutter) + var(--cloth)) 1.5rem var(--gutter);
+  border-bottom: 2px solid var(--ink);
 }
 .cashier-workspace > .page-heading::before, .station-workspace > .page-heading::before,
 .manager-workspace > .page-heading::before, .manager-overview::before, .signin::before {
   content: "";
   position: absolute;
-  inset: 0 auto 0 0;
-  width: .8rem;
-  background: url("./assets/andean-textile.png") 50% 50% / 3.25rem auto repeat-y;
+  inset: 0 0 0 auto;
+  width: var(--cloth);
+  background: url("./assets/andean-textile.png") center / cover;
 }
-.page-heading .info-chip, .page-heading .ticket-status, .signin .muted { color: #e0e2ed; }
-.page-heading .ticket-status.ready::before { background: #85d4b5; }
-.page-heading :focus-visible, .signin :focus-visible { outline-color: #fcac75; }
-.signin input { color: var(--ink); }
-.signin [role="alert"] { color: #ffb5a5; }
+.page-heading h1, .signin h1, .welcome h1, .station-link-title {
+  font-family: Georgia, "Times New Roman", serif;
+  font-weight: 500;
+  letter-spacing: -.055em;
+}
+.page-heading h1, .signin h1 { font-size: clamp(2.5rem, 5vw, 4.75rem); line-height: 1.02; }
 .station-workspace > p { padding: 1rem var(--gutter); }
 
 .manager-workspace > .connection { margin-inline: var(--gutter); }
@@ -239,14 +245,10 @@ textarea + button, label:has(textarea) + button { margin-top: .65rem; }
 .page-heading h1 { margin: 0; }
 .connection { margin: .6rem 0 0; }
 
-.manager-overview :focus-visible { outline-color: white; }
-.manager-overview .connection { color: #e0e2ed; }
-.manager-overview .button-link { background: white; border-color: white; color: var(--navy); }
-.manager-overview .button-link:hover { background: var(--subtle); }
 .jump { border-bottom: 1px solid var(--line); margin-top: 0; padding: .4rem var(--gutter); }
 .sales { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .7rem; margin: 1.25rem 0 0; }
-.sales > div { min-width: 0; border-top: 1px solid #62677d; padding: .85rem 0 .2rem; }
-.sales dt { color: #e0e2ed; font-size: .85rem; }
+.sales > div { min-width: 0; border-top: 1px solid var(--line); padding: .85rem 0 .2rem; }
+.sales dt { color: var(--muted); font-size: .85rem; }
 .sales dd { margin: .25rem 0 0; font-weight: 750; font-size: clamp(1.12rem, 3vw, 2.05rem); overflow-wrap: anywhere; }
 .manager-orders > li { padding: .65rem 0; }
 .sold-items { list-style: none; padding: 0; }
@@ -261,6 +263,41 @@ summary { cursor: pointer; min-height: 2.4rem; padding: .45rem 0; font-weight: 6
 .supplier-order-list textarea { width: 100%; }
 ::selection { background: var(--accent); color: white; }
 
+@media (min-width: 65rem) {
+  /* Keep stations reachable while the operator scrolls a menu or ledger. */
+  #root:has(.station-main) { display: grid; grid-template-columns: 12rem minmax(0, 1fr); }
+  #root:has(.station-main) .top {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    height: 100dvh;
+    overflow-y: auto;
+    border: 0;
+    border-right: 1px solid var(--line);
+  }
+  #root:has(.station-main) .top-inner { display: flex; flex-direction: column; align-items: stretch; min-height: calc(100% - .4rem); gap: 2.5rem; padding: 2rem 1.25rem 1rem; }
+  #root:has(.station-main) .top nav { flex-direction: column; gap: 0; }
+  #root:has(.station-main) .top nav a { padding: .9rem .65rem; border-bottom: 1px solid var(--line); border-radius: 0; }
+  #root:has(.station-main) .top nav a[aria-current] { box-shadow: inset 3px 0 var(--accent); background: #f4f4f5; }
+  #root:has(.station-main) .top select { margin-top: auto; }
+  .home { display: grid; grid-template-columns: 1fr 1fr; }
+  .welcome { border-right: 1px solid var(--line); background: var(--navy); color: white; }
+  .welcome-copy { display: flex; flex-direction: column; height: 100%; padding-block: var(--gutter); }
+  .welcome h1 { margin-top: auto; max-width: 12ch; font-size: clamp(3rem, 5vw, 6rem); }
+  .welcome-copy p { color: #e0e2ed; }
+  .station-picker h2 { padding-block: 1.5rem; }
+  .station-link { grid-template-columns: 1fr auto; padding-block: 1.5rem; }
+  .station-link-description { grid-column: 1; grid-row: 2; }
+  .station-link-arrow { grid-column: 2; grid-row: 1 / 3; }
+  .home-footer { grid-column: 1 / -1; }
+  .manager-index > section { display: flow-root; padding-left: calc(var(--gutter) + 12rem); }
+  .manager-index > section > h2:first-child { float: left; width: 10rem; margin-left: -12rem; }
+}
+@media (min-width: 43.01rem) {
+  .cashier-layout { background: linear-gradient(to right, white 62.96%, #f4f5f7 62.96%); }
+  .cart-panel { border-left: 0; }
+  .ticket li { font-size: 1.12rem; }
+}
 @media (max-width: 43rem) {
   .ticket { grid-template-columns: 1fr; }
   .ticket header, .ticket p, .ticket ul, .ticket-actions, .ticket .handoff-notice { grid-column: 1; grid-row: auto; }

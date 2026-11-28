@@ -749,7 +749,7 @@ function Manager() {
     {purchase}
   </div>;
   const margin = (price:number,cost:number) => percent((price-cost) / price);
-  return <div className="manager-workspace"><div className="manager-overview">
+  return <div className="manager-workspace manager-index"><div className="manager-overview">
     <div className="page-heading"><div><h1>{shell.roles.manager}</h1><ConnectionLabel status={connectivity.data}/></div><a className="button-link" href="/manager/purchase">{shell.openPurchases} <span aria-hidden="true">→</span></a></div>
     <dl className="sales">
       <div><dt>{copy.revenue}</dt><dd>{money(data.live.revenue)}</dd></div><div><dt>{copy.orders}</dt><dd>{quantity(data.live.orderCount)}</dd></div>
@@ -875,7 +875,7 @@ function App() {
       <option value="en" lang="en">{shell.english}</option>
     </select>
   </div></header>
-    <main id="main" tabIndex={-1}>{location.pathname === "/evidence" ? <Evidence/> : !activeRole ? <Home/>
+    <main id="main" className={activeRole ? "station-main" : undefined} tabIndex={-1}>{location.pathname === "/evidence" ? <Evidence/> : !activeRole ? <Home/>
       : session === undefined ? <p className="panel signin" role="status">{shell.checkingSession}</p>
       : session !== activeRole ? <section className="panel signin">
       <h1>{shell.roles[activeRole]}</h1><p className="muted">{shell.stationActions[activeRole]}</p>
