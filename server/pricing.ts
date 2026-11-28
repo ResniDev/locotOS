@@ -2,18 +2,21 @@ import { z } from "zod";
 import { pricingRequest, type PricingResult } from "../shared/contract.js";
 import { parseBs } from "../shared/money.js";
 import { products } from "../shared/seed.js";
-import { stock, type Db } from "./db.js";
+import { businessDate, quoteOrder, stock } from "./db.js";
+import type { Store } from "./store.js";
 
 type RecipeLine = { supplyId:string; qty:number };
 export const recipeCost = (recipe: readonly RecipeLine[], costs: Map<string,number>) =>
   recipe.reduce((sum,line) => sum + line.qty * costs.get(line.supplyId)!,0);
 
 // "Before" is the active cost set with the most recent non-seed quote replaced by the quote it superseded.
-export function quoteCosts(db: Db) {
-  const inventory = stock(db);
+export async function quoteCosts(db: Store) {
+  const inventory = await stock(db);
   const current = new Map(inventory.map(s => [s.id,s.unitCost ?? 0]));
-  const latest = db.prepare<[], { id: string; supplyId: string; unitCost: number }>("SELECT q.id,q.supplyId,q.unitCost FROM quotes q WHERE q.source!='seed' AND q.rowid=(SELECT rowid FROM quotes WHERE supplyId=q.supplyId AND (source='seed' OR effectiveAt<=date('now','-4 hours')) ORDER BY effectiveAt DESC,rowid DESC LIMIT 1) ORDER BY q.rowid DESC LIMIT 1").get();
-  const previous = latest && db.prepare<[string,string], { unitCost: number }>("SELECT unitCost FROM quotes WHERE supplyId=? AND rowid!=(SELECT rowid FROM quotes WHERE id=?) AND (source='seed' OR effectiveAt<=date('now','-4 hours')) ORDER BY effectiveAt DESC,rowid DESC LIMIT 1").get(latest.supplyId,latest.id);
+  const order = quoteOrder(db);
+  const today = businessDate();
+  const latest = await db.prepare<[string], { id: string; supplyId: string }>(`SELECT q.id,q.supplyId FROM quotes q WHERE q.source!='seed' AND q.${order}=(SELECT ${order} FROM quotes WHERE supplyId=q.supplyId AND (source='seed' OR effectiveAt<=?) ORDER BY effectiveAt DESC,${order} DESC LIMIT 1) ORDER BY q.${order} DESC LIMIT 1`).get(today);
+  const previous = latest && await db.prepare<[string,string,string], { unitCost: number }>(`SELECT unitCost FROM quotes WHERE supplyId=? AND id!=? AND (source='seed' OR effectiveAt<=?) ORDER BY effectiveAt DESC,${order} DESC LIMIT 1`).get(latest.supplyId,latest.id,today);
   const before = new Map(current);
   if (latest && previous) before.set(latest.supplyId,previous.unitCost);
   return { inventory,current,before };
@@ -21,11 +24,11 @@ export function quoteCosts(db: Db) {
 
 const roundingStep = 500_000;
 
-export function pricingScenarios(db: Db, input: z.input<typeof pricingRequest>): PricingResult {
+export function pricingScenarios(db: Store, input: z.input<typeof pricingRequest>): Promise<PricingResult> {
   const { productIds, target, maxIncreaseBs } = pricingRequest.parse(input);
-  return db.transaction(() => {
-    const { current,before } = quoteCosts(db);
-    const sold = new Map(db.prepare<[], { productId:string; qty:number }>("SELECT productId,SUM(qty) qty FROM sale_lines GROUP BY productId").all()
+  return db.transaction(async () => {
+    const { current,before } = await quoteCosts(db);
+    const sold = new Map((await db.prepare<[], { productId:string; qty:number }>("SELECT productId,SUM(qty) qty FROM sale_lines GROUP BY productId").all())
       .map(row => [row.productId,row.qty]));
     const batchLoss = products.reduce((sum,product) =>
       sum + (sold.get(product.id) ?? 0) * (recipeCost(product.recipe,current) - recipeCost(product.recipe,before)),0);

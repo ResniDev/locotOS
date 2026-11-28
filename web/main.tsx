@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { formatBs, normalizeQuote } from "../shared/money.js";
-import type { Batch, PricingResult, PurchaseResult, Role, TicketStatus } from "../shared/contract.js";
-import { products, supplies } from "../shared/seed.js";
+import type { Batch, MenuResponse, PricingResult, PurchaseResult, Role, SavedProposal, TicketStatus } from "../shared/contract.js";
+import { packagingId, products, suppliers, supplies } from "../shared/seed.js";
+import { SupplierOrders } from "./SupplierOrders.js";
+import { LanJoin } from "./LanJoin.js";
+import { LanguageProvider, useI18n } from "./src/i18n/index.js";
+import { cashierMessages } from "./src/i18n/cashier.js";
 import "./style.css";
 
 const roles: Record<Role, string> = { cashier: "Caja", kitchen: "Cocina", bar: "Bar", manager: "Gerencia" };
@@ -15,16 +19,16 @@ class RequestError extends Error {
 }
 const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
 
-async function api<T>(path: string, body?: unknown): Promise<T> {
-  const response = await fetch("/api" + path, body === undefined ? {} : {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await fetch("/api" + path, body === undefined ? { signal } : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal,
   });
   const result = await response.json();
   if (!response.ok) throw new RequestError(result.error?.message ?? "Error de conexión",response.status,result.error?.code,result.error?.details);
   return result;
 }
 
-function useResource<T>(path: string) {
+function useResource<T>(path: string, eventType?: string) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
@@ -43,141 +47,238 @@ function useResource<T>(path: string) {
       if (version !== seenVersion) void refresh();
       seenVersion = version;
     };
-    events.onmessage = message => { alive(); seenVersion = String(JSON.parse(message.data).stateVersion); void refresh(); };
+    events.onmessage = message => {
+      alive();
+      const event = JSON.parse(message.data);
+      if (eventType && event.type !== eventType) return;
+      seenVersion = String(event.stateVersion);
+      void refresh();
+    };
     events.addEventListener("connected", message => { alive(); seenVersion = message.data; void refresh(); });
     events.addEventListener("heartbeat", message => { alive(); versionSeen(message.data); });
     events.onerror = () => setStale(true);
     return () => { clearTimeout(silence); events.close(); };
-  },[refresh]);
+  },[refresh,eventType]);
   return { data,error,stale,refresh };
 }
 
 type Payload = { mode: "table"|"takeaway"; table?: number; lines: { productId: string; qty: number }[]; idempotencyKey: string };
+const pendingSalePointer = "cashier-pending-sale";
+const pendingSaleKey = (id: string) => `pending-sale:${id}`;
+const saleRequest = <T,>(path:string, body?:unknown) => api<T>(path,body,AbortSignal.timeout(10_000));
+function saleKey() {
+  // randomUUID requires HTTPS, whereas rehearsals serve plain HTTP on the LAN.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map(byte => byte.toString(16).padStart(2,"0")).join("");
+  return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join("-");
+}
 type Shortage = { supplyId:string; needed:number; available:number };
-type Order = { number:number; mode:string; table:number|null; total:number; status:"open"|"ready"|"delivered"; tickets:{ station:string; status:TicketStatus }[] };
+type Accepted = { number:number; total:number };
+type Order = Accepted & { mode:string; table:number|null; status:"open"|"ready"|"delivered"; tickets:{ station:"kitchen"|"bar"; status:TicketStatus }[] };
 const supplyById = (id:string) => supplies.find(s => s.id === id)!;
-const orderStatus = { open:"En preparación", ready:"Listo para entregar", delivered:"Entregado" };
+type CashierFailure = "insufficientStock" | "forbidden" | "conflictingKey" | "rejected" | "retry" | "storageError" | "deliveryError";
 
 function Cashier() {
-  const { data,error,stale } = useResource<{ products: typeof products }>("/menu");
+  const { language,messages,money,quantity,productName,supplyName } = useI18n();
+  const copy = cashierMessages[language];
+  const { table: tableLabel,takeaway,empty } = messages.station;
+  const { data,error,stale,refresh } = useResource<MenuResponse>("/menu","stock.changed");
   const orders = useResource<Order[]>("/sales");
-  const [mode,setMode] = useState<"table"|"takeaway">("table");
-  const [table,setTable] = useState(1);
-  const [qty,setQty] = useState<Record<string,number>>({});
-  const [result,setResult] = useState("");
+  const [pending,setPending] = useState<Payload | null>(() => {
+    try {
+      const pointer = sessionStorage.getItem(pendingSalePointer);
+      if (pointer) {
+        const saved = localStorage.getItem(pendingSaleKey(pointer));
+        return saved ? JSON.parse(saved).payload : null;
+      }
+      return JSON.parse(localStorage.getItem("pending-sale") ?? "null");
+    } catch { return null; }
+  });
+  const [mode,setMode] = useState(pending?.mode ?? "table");
+  const [table,setTable] = useState(pending?.table ?? 1);
+  const [qty,setQty] = useState<Record<string,number>>(() => Object.fromEntries(
+    pending?.lines.map(line => [line.productId,line.qty]) ?? [],
+  ));
+  const [result,setResult] = useState<Accepted | CashierFailure>();
   const [shortages,setShortages] = useState<Shortage[]>([]);
   const [busy,setBusy] = useState(false);
-  const [pending,setPending] = useState<Payload | null>(() => JSON.parse(localStorage.getItem("pending-sale") ?? "null"));
+  const inFlight = useRef(false);
   const lines = (data?.products ?? []).filter(p => qty[p.id] > 0).map(p => ({ productId: p.id, qty: qty[p.id] }));
+  const exceedsAvailability = data?.products.some(p => (qty[p.id] ?? 0) > p.availability[mode].portions);
   const total = (data?.products ?? []).reduce((sum,p) => sum + (qty[p.id] ?? 0) * p.price,0);
   const containers = mode === "takeaway" ? (data?.products ?? []).filter(p => p.station === "kitchen").reduce((sum,p) => sum + (qty[p.id] ?? 0),0) : 0;
   const short = new Set(shortages.map(line => line.supplyId));
-  const settle = () => { localStorage.removeItem("pending-sale"); setPending(null); };
-  const accepted = (sale: { number:number; total:number }) => {
-    settle(); setQty({}); setShortages([]);
-    setResult(`Pedido ${sale.number} confirmado · ${bs(sale.total)}`);
-    void orders.refresh();
-  };
-  const send = useCallback(async (payload: Payload) => {
-    setBusy(true); setResult(""); setShortages([]);
-    try { accepted(await api<{ number:number; total:number }>("/sales",payload)); }
-    catch (err) {
-      if (err instanceof RequestError && [409,422].includes(err.status)) {
-        settle();
-        if (err.code === "INSUFFICIENT_STOCK") setShortages(err.details as Shortage[]);
+  const send = useCallback(async (payload: Payload, recover: boolean) => {
+    if (inFlight.current) return;
+    inFlight.current = true; setBusy(true);
+    const settle = () => {
+      localStorage.removeItem(pendingSaleKey(payload.idempotencyKey));
+      sessionStorage.removeItem(pendingSalePointer);
+      try {
+        const legacy = JSON.parse(localStorage.getItem("pending-sale") ?? "null");
+        if (legacy?.idempotencyKey === payload.idempotencyKey) localStorage.removeItem("pending-sale");
+      } catch {
+        // A malformed legacy record cannot be restored.
       }
-      setResult(String(err));
-    }
-    finally { setBusy(false); }
-  },[orders.refresh]);
-  // The sale may have committed before the response was lost, so look the key up before resending it.
-  const recover = useCallback(async (payload: Payload) => {
-    setBusy(true);
+      setPending(null);
+    };
+    const confirm = async () => {
+      // The sale may have committed before the response was lost.
+      if (recover) {
+        try { return await saleRequest<Accepted>("/sales/by-key/" + encodeURIComponent(payload.idempotencyKey)); }
+        catch (error) { if (!(error instanceof RequestError) || error.status !== 404) throw error; }
+      }
+      return saleRequest<Accepted>("/sales",payload);
+    };
     try {
-      accepted(await api<{ number:number; total:number }>("/sales/by-key/" + encodeURIComponent(payload.idempotencyKey)));
-      setBusy(false);
+      const sale = await confirm();
+      settle(); setQty({}); setShortages([]);
+      setResult(sale);
+      void orders.refresh();
     } catch (err) {
-      setBusy(false);
-      if (err instanceof RequestError && err.status === 404) await send(payload);
-      else setResult("Sin conexión. El pedido se recuperará al reconectar.");
-    }
-  },[send]);
-  const [initial] = useState(pending);
-  useEffect(() => { if (initial) void recover(initial); },[initial,recover]);
+      if (err instanceof RequestError && [403,409,422].includes(err.status)) {
+        settle();
+        if (err.code === "INSUFFICIENT_STOCK") {
+          setShortages(err.details as Shortage[]);
+          setResult("insufficientStock");
+          void refresh();
+        } else if (err.status === 403) setResult("forbidden");
+        else if (err.code === "IDEMPOTENCY_KEY_REUSED") setResult("conflictingKey");
+        else setResult("rejected");
+      } else {
+        setResult("retry");
+      }
+    } finally { inFlight.current = false; setBusy(false); }
+  },[orders.refresh,refresh]);
+  useEffect(() => {
+    if (!pending) return;
+    const retry = () => { void send(pending,true); };
+    retry();
+    window.addEventListener("online",retry);
+    const interval = window.setInterval(retry,5000);
+    return () => { window.removeEventListener("online",retry); window.clearInterval(interval); };
+  },[pending,send]);
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (pending) return recover(pending);
-    const payload: Payload = { mode, table: mode === "table" ? table : undefined, lines, idempotencyKey: newKey() };
-    localStorage.setItem("pending-sale",JSON.stringify(payload));
+    if (pending || inFlight.current || exceedsAvailability) return;
+    const payload: Payload = { mode, table: mode === "table" ? table : undefined, lines, idempotencyKey: saleKey() };
+    try {
+      sessionStorage.setItem(pendingSalePointer,payload.idempotencyKey);
+      localStorage.setItem(pendingSaleKey(payload.idempotencyKey),JSON.stringify({ payload, createdAt:Date.now() }));
+    }
+    catch { setResult("storageError"); return; }
+    setResult(undefined); setShortages([]);
     setPending(payload);
-    await send(payload);
+    void send(payload,false);
   }
-  return <section><h1>Nuevo pedido</h1>{stale && <p role="status">Sin conexión con la caja. Los datos pueden estar desactualizados.</p>}{error && <p role="alert">{error}</p>}
+  return <section><h1>{copy.heading}</h1>{stale && <p role="status">{copy.offline}</p>}{error && <p role="alert">{copy.menuError}</p>}
     <form onSubmit={submit}>
-      <fieldset disabled={busy || !!pending}><legend>Servicio</legend><div className="fields">
-        <label>Modalidad<select value={mode} onChange={e => setMode(e.target.value as typeof mode)}><option value="table">En mesa</option><option value="takeaway">Para llevar</option></select></label>
-        {mode === "table" && <label>Mesa<input type="number" min="1" max="20" required value={table} onChange={e => setTable(e.target.valueAsNumber)}/></label>}
-      </div><ul className="rows">{data?.products.map(p => <li key={p.id} className={qty[p.id] > 0 && p.recipe.some(line => short.has(line.supplyId)) ? "warning" : undefined}><label className="product"><span>{p.name}<small>{bs(p.price)}</small></span>
-        <input type="number" min="0" max="500" value={qty[p.id] ?? ""} placeholder="0" onChange={e => setQty({ ...qty,[p.id]: Number(e.target.value) })}/></label></li>)}</ul></fieldset>
-      {containers > 0 && <p>{containers} envases incluidos</p>}
-      {pending ? <p role="status">Confirmando… {pending.lines.reduce((sum,line) => sum + line.qty,0)} porciones.</p> : <p><strong>Total {bs(total)}</strong></p>}
+      <fieldset disabled={busy || !!pending}><legend>{copy.service}</legend><div className="fields">
+        <label>{copy.mode}<select value={mode} onChange={e => setMode(e.target.value as typeof mode)}><option value="table">{copy.dineIn}</option><option value="takeaway">{takeaway}</option></select></label>
+        {mode === "table" && <label>{copy.table}<input type="number" min="1" max="20" required value={table} onChange={e => setTable(e.target.valueAsNumber)}/></label>}
+      </div>
+      {data && <p>{copy.availability}</p>}
+      <ul className="rows">{data?.products.map(p => {
+        const { portions, limitingSupplyId, onHand } = p.availability[mode];
+        const supply = supplyById(limitingSupplyId);
+        const tooMany = (qty[p.id] ?? 0) > portions;
+        const warningId = `portion-warning-${p.id}`;
+        const hasShortage = qty[p.id] > 0 && (p.recipe.some(line => short.has(line.supplyId))
+          || (mode === "takeaway" && p.station === "kitchen" && short.has(packagingId)));
+        return <li key={p.id} className={hasShortage ? "warning" : undefined}>
+          <label className="product"><span>{productName(p.id,p.name)}<small>{money(p.price)}{qty[p.id] > 0 && ` · ${copy.subtotal(money(qty[p.id] * p.price))}`}</small>
+            <small><span className={portions === 0 ? "stock-sold-out" : portions <= 5 ? "stock-low" : undefined}>
+              {portions === 0 ? copy.soldOut : copy.remaining(quantity(portions))}
+            </span> · {copy.limit(supplyName(supply.id,supply.name.toLowerCase()), `${quantity(onHand)} ${copy.units[supply.unit]}`)}</small></span>
+            <input type="number" min="0" max="500" value={qty[p.id] ?? ""} placeholder="0"
+              disabled={portions === 0 && !qty[p.id]} aria-invalid={tooMany || undefined}
+              aria-describedby={tooMany ? warningId : undefined}
+              onChange={e => setQty({ ...qty,[p.id]: Number(e.target.value) })}/>
+          </label>
+          {tooMany && <small id={warningId} role="alert">{copy.tooMany(quantity(qty[p.id]),quantity(portions))}</small>}
+        </li>;
+      })}</ul></fieldset>
+      {containers > 0 && <p>{copy.containers(quantity(containers))}</p>}
+      {pending ? <p role="status">{copy.pending(quantity(pending.lines.reduce((sum,line) => sum + line.qty,0)))}</p> : <p><strong>{copy.total(money(total))}</strong></p>}
       {shortages.length > 0 && <ul role="alert">{shortages.map(line => {
         const supply = supplyById(line.supplyId);
-        return <li key={line.supplyId}>Falta {supply.name.toLowerCase()}: se necesitan {line.needed} {supply.unit}, hay {line.available} {supply.unit}</li>;
+        const unit = copy.units[supply.unit];
+        return <li key={line.supplyId}>{copy.shortage(supplyName(supply.id,supply.name.toLowerCase()),`${quantity(line.needed)} ${unit}`,`${quantity(line.available)} ${unit}`)}</li>;
       })}</ul>}
-      <button disabled={busy || (!lines.length && !pending)}>{pending ? "Recuperar pedido" : "Confirmar pedido"}</button>
-    </form>{result && <p role="status">{result}</p>}
-    <h2>Pedidos aceptados</h2>
-    {orders.data?.every(order => order.status === "delivered") && <p>Los pedidos confirmados aparecerán aquí.</p>}
+      <button disabled={busy || !!pending || !lines.length || exceedsAvailability}>{pending ? copy.confirming : copy.confirm}</button>
+    </form>{result && <p role="status">{typeof result === "string" ? copy[result] : copy.confirmed(String(result.number),money(result.total))}</p>}
+    <h2>{copy.accepted}</h2>
+    {orders.error && <p role="alert">{copy.ordersError}</p>}
+    {orders.data?.every(order => order.status === "delivered") && <p>{empty}</p>}
     <ul className="rows">{orders.data?.filter(order => order.status !== "delivered").map(order => <li key={order.number}>
-      <span>Pedido {order.number} · {order.table ? `Mesa ${order.table}` : "Para llevar"} · {orderStatus[order.status]}
-        <small>{order.tickets.map(t => `${roles[t.station as Role]}: ${ticketLabels[t.status]}`).join(" · ")}</small></span>
-      {order.status === "ready" && <button disabled={busy} onClick={() => void api(`/sales/${order.number}/deliver`,{}).then(orders.refresh,err => setResult(String(err)))}>Entregado</button>}
+      <span>{messages.station.order(String(order.number))} · {order.table ? tableLabel(quantity(order.table)) : takeaway} · {copy.status[order.status]}
+        <small>{order.tickets.map(t => `${messages.shell.roles[t.station]}: ${messages.station.status[t.status]}`).join(" · ")}</small></span>
+      {order.status === "ready" && <button disabled={busy} onClick={() => void api(`/sales/${order.number}/deliver`,{}).then(orders.refresh,() => setResult("deliveryError"))}>{copy.deliver}</button>}
     </li>)}</ul></section>;
 }
 
-type Ticket = { id:number; saleNumber:number; status:TicketStatus; lines:{ qty:number; name:string }[] };
-const ticketLabels = { pending:"Pendiente", in_preparation:"En preparación", ready:"Listo" };
+type Ticket = { id:number; saleNumber:number; status:TicketStatus; mode:"table"|"takeaway"; table:number|null; pendingAt:string; lines:{ qty:number; name:string }[] };
 const nextStatus = { pending:"in_preparation", in_preparation:"ready" } as const;
 function Station({ station }: { station:"kitchen"|"bar" }) {
+  const { messages, productName, quantity } = useI18n();
+  const copy = messages.station;
   const { data,error,stale,refresh } = useResource<Ticket[]>("/tickets?station=" + station);
-  const [failure,setFailure] = useState("");
+  const [failure,setFailure] = useState<"changedTicket" | "forbidden" | "missingTicket" | "transitionError">();
   const [busy,setBusy] = useState<number>();
   const [undo,setUndo] = useState<{ id:number; from:TicketStatus; to:TicketStatus }>();
+  const [now,setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()),60_000);
+    return () => clearInterval(timer);
+  },[]);
   useEffect(() => {
     if (!undo) return;
     const expire = setTimeout(() => setUndo(undefined),10_000);
     return () => clearTimeout(expire);
   },[undo]);
   async function move(id:number, expectedStatus:TicketStatus, to:TicketStatus, undoable:boolean) {
-    setBusy(id); setFailure("");
+    setBusy(id); setFailure(undefined);
     try { await api(`/tickets/${id}/transition`,{ to,expectedStatus }); setUndo(undoable ? { id,from:expectedStatus,to } : undefined); }
-    catch (err) { setFailure(String(err)); }
+    catch (err) {
+      if (err instanceof RequestError && err.code === "INVALID_TRANSITION") setFailure("changedTicket");
+      else if (err instanceof RequestError && err.status === 403) setFailure("forbidden");
+      else if (err instanceof RequestError && err.status === 404) setFailure("missingTicket");
+      else setFailure("transitionError");
+    }
     finally { setBusy(undefined); await refresh(); }
   }
   const card = (ticket: Ticket) => {
     const { status } = ticket;
-    return <article key={ticket.id}><header><h2>Pedido {ticket.saleNumber}</h2><span>{ticketLabels[status]}</span></header>
-    <ul>{ticket.lines.map((line,i) => <li key={i}>{line.qty} × {line.name}</li>)}</ul>
-    {status !== "ready" && <button disabled={stale || busy !== undefined} onClick={() => void move(ticket.id,status,nextStatus[status],true)}>
-      {status === "pending" ? "Iniciar preparación" : "Marcar listo"}</button>}
-    {undo?.id === ticket.id && <button className="secondary" disabled={stale || busy !== undefined} onClick={() => void move(ticket.id,undo.to,undo.from,false)}>Deshacer</button>}
+    const minutes = Math.max(0,Math.floor((now - Date.parse(ticket.pendingAt)) / 60_000));
+    const number = String(ticket.saleNumber);
+    const action = status === "pending" ? copy.start : copy.markReady;
+    return <article key={ticket.id}><header><h2>{copy.order(number)}</h2><span>{copy.status[status]}</span></header>
+    <p>{ticket.mode === "table" && ticket.table !== null ? copy.table(quantity(ticket.table)) : copy.takeaway} · {copy.elapsed(quantity(minutes))}</p>
+    <ul>{ticket.lines.map((line,i) => {
+      const id = products.find(product => product.name === line.name)?.id;
+      return <li key={i}>{quantity(line.qty)} × {id ? productName(id,line.name) : line.name}</li>;
+    })}</ul>
+    {status !== "ready" && <button style={{ minHeight:"3.5rem", width:"100%", fontSize:"1.1rem" }} aria-label={copy.actionForOrder(action,number)} disabled={stale || busy !== undefined} onClick={() => void move(ticket.id,status,nextStatus[status],true)}>
+      {action}</button>}
+    {undo?.id === ticket.id && <button className="secondary" aria-label={copy.undoOrder(number)} disabled={stale || busy !== undefined} onClick={() => void move(ticket.id,undo.to,undo.from,false)}>{copy.undo}</button>}
   </article>;
   };
   const ready = data?.filter(ticket => ticket.status === "ready") ?? [];
-  return <section><h1>Pedidos de {roles[station].toLowerCase()}</h1>
-    {stale && <p role="status">Sin conexión con la caja. Los datos pueden estar desactualizados.</p>}
-    {(failure || error) && <p role="alert">{failure || error}</p>}
-    {data?.length === 0 && <p>Los pedidos confirmados aparecerán aquí.</p>}
+  return <section><h1>{copy.heading[station]}</h1>
+    {stale && <p role="status">{copy.offline}</p>}
+    {(failure || error) && <p role="alert">{failure ? copy[failure] : copy.loadError}</p>}
+    {data?.length === 0 && <p>{copy.empty}</p>}
     <div className="tickets">{data?.filter(ticket => ticket.status !== "ready").map(card)}</div>
-    {ready.length > 0 && <><h2>Listos</h2><div className="tickets">{ready.map(card)}</div></>}
+    {ready.length > 0 && <><h2>{copy.readyHeading}</h2><div className="tickets">{ready.map(card)}</div></>}
   </section>;
 }
 
 type Supply = { id:string; name:string; unit:string; supplierId:string; unitCost:number|null; onHand:number; minimum:number };
 type Summary = {
   live:{ orderCount:number; revenue:number; contribution:number };
-  inventory:Supply[]; suppliers:{ id:string; name:string }[];
+  inventory:(Supply & { reconciled:boolean })[]; suppliers:{ id:string; name:string }[];
   margins:{ id:string; name:string; price:number; previousCost:number; currentCost:number }[];
   historicalOrders:{ id:string; mode:string }[];
   sales:{ number:number; total:number; cost:number }[];
@@ -291,17 +392,53 @@ function Quotes({ summary, refresh, onModelCall }: { summary: Summary; refresh: 
 
 type Plan = PurchaseResult;
 type Method = "form"|"assistant"|"assistant-local";
-const methodLabels: Record<Method,string> = { form:"Formulario", assistant:"Modelo en la nube", "assistant-local":"Modelo local (sin internet)" };
-function planChanges(before:Plan, after:Plan) {
+const receiptDefaults = (result: Plan) => Object.fromEntries(result.requirements.filter(line => line.toBuy).map(line => [line.supplyId,line.toBuy]));
+function planChanges(before:Plan, after:Plan, { messages, money, quantity, supplyName }: ReturnType<typeof useI18n>) {
   const lines = after.requirements.flatMap(line => {
     const old = before.requirements.find(r => r.supplyId === line.supplyId);
-    if (old?.toBuy === line.toBuy && old.lineCost === line.lineCost) return [];
+    if (!old?.toBuy && !line.toBuy || old?.toBuy === line.toBuy && old.lineCost === line.lineCost && old.supplierId === line.supplierId) return [];
     const { name,unit } = supplyById(line.supplyId);
-    return [`${name}: ${old?.toBuy ?? 0} → ${line.toBuy} ${unit} · ${bs(old?.lineCost ?? 0)} → ${bs(line.lineCost)}`];
+    const supplierName = (id?:string) => suppliers.find(supplier => supplier.id === id)?.name ?? id;
+    const supplierChange = old?.supplierId !== line.supplierId ? ` · ${supplierName(old?.supplierId)} → ${supplierName(line.supplierId)}` : "";
+    return [`${supplyName(line.supplyId,name)} · ${quantity(old?.toBuy ?? 0)} → ${quantity(line.toBuy)} ${unit} · ${money(old?.lineCost ?? 0)} → ${money(line.lineCost)}${supplierChange}`];
   });
-  return [`Total: ${bs(before.total)} → ${bs(after.total)}`,...lines];
+  return [`${messages.purchase.total} · ${money(before.total)} → ${money(after.total)}`,...lines];
 }
 type PlanInput = { orderNumbers?:number[]; batch?:Batch; budgetBs:string|null; endAboveMinimum:boolean };
+
+function PurchaseReview({ result, method, input, inventory }: { result:Plan; method:Method; input:PlanInput; inventory:Supply[] }) {
+  const { messages, money, quantity, productName, supplyName } = useI18n();
+  const copy = messages.purchase;
+  const assumptions: Readonly<Record<string, string | undefined>> = copy.assumptions;
+  const supply = (id:string) => inventory.find(s => s.id === id);
+  return <div aria-live="polite">
+    <h3>{copy.batchTotal} · {money(result.total)}</h3>
+    <p>{copy.method[method]} · {result.feasible ? copy.feasible : copy.infeasible} · {copy.budget} {result.budget === null ? copy.unlimited : money(result.budget)} · {input.endAboveMinimum ? copy.keepMinimum : copy.belowMinimum}</p>
+    {method !== "form" && input.batch && <details><summary>{copy.interpreted}</summary><ul>
+      {input.batch.map((line,index) => <li key={index}>{quantity(line.qty)} × {productName(line.productId,products.find(product => product.id === line.productId)?.name ?? line.productId)} · {line.mode === "table" ? copy.dineIn : messages.station.takeaway}</li>)}
+    </ul></details>}
+    {result.shortfall !== null && <p>{copy.shortfall(money(result.shortfall))}</p>}
+    {result.remaining !== null && <p>{copy.remaining(money(result.remaining))}</p>}
+    {result.requirements.some(line => line.toBuy > 0) ? <div className="scroll"><table>
+      <thead><tr><th>{copy.item}</th><th>{copy.supplier}</th><th>{copy.qty}</th><th>{copy.unitCost}</th><th>{copy.subtotal}</th></tr></thead>
+      <tbody>{result.requirements.filter(line => line.toBuy > 0).map(line => {
+        const item = supply(line.supplyId);
+        return <tr key={line.supplyId}>
+          <th>{supplyName(line.supplyId,item?.name ?? line.supplyId)}</th>
+          <td>{suppliers.find(supplier => supplier.id === line.supplierId)?.name ?? line.supplierId}</td>
+          <td>{quantity(line.toBuy)} {item?.unit}</td>
+          <td>{line.unitCost === null ? money(null) : `${money(line.unitCost,"exact")}/${item?.unit}`}</td>
+          <td>{money(line.lineCost)}</td>
+        </tr>;
+      })}</tbody>
+    </table></div> : <p>{copy.noPurchases}</p>}
+    <p>{copy.replenish} <strong>{money(result.replenishment.total)}</strong>. {result.replenishment.coversBatch ? copy.covers : copy.noCoverage}</p>
+    {result.replenishment.missing.length > 0 && <ul>{result.replenishment.missing.map(line => <li key={line.supplyId}>{copy.shortage(`${quantity(line.short)} ${supply(line.supplyId)?.unit ?? ""}`,supplyName(line.supplyId,supply(line.supplyId)?.name ?? line.supplyId))}</li>)}</ul>}
+    {result.warnings.length > 0 && <ul>{result.warnings.map(warning => <li key={warning.supplyId}>{copy.missingQuote(supplyName(warning.supplyId,supply(warning.supplyId)?.name ?? warning.supplyId))}</li>)}</ul>}
+    <details><summary>{copy.assumptionsHeading}</summary><ul>{result.assumptions.map(assumption => <li key={assumption}>{assumptions[assumption] ?? assumption}</li>)}</ul></details>
+  </div>;
+}
+
 type AssistantReply = {
   kind:string; conversationId:string; message:string; provider?:string;
   fields:{ orderNumbers:number[]|null; batch:Batch|null; budgetBs:string|null; endAboveMinimum:boolean|null };
@@ -309,92 +446,172 @@ type AssistantReply = {
   pricing?:PricingResult;
 };
 
-function Purchase({ inventory, onModelCall }: { inventory:Supply[]; onModelCall:() => void }) {
-  const [orders,setOrders] = useState("101,102,103");
+function Purchase({ inventory, sales, onModelCall }: { inventory:Supply[]; sales:Summary["sales"]; onModelCall:() => void }) {
+  const i18n = useI18n();
+  const { messages, money, productName, supplyName } = i18n;
+  const copy = messages.purchase;
+  const [orders,setOrders] = useState<number[]>();
   const [budget,setBudget] = useState("80");
   const [minimum,setMinimum] = useState(false);
   const [batch,setBatch] = useState<Batch>();
+  const [autoCalculate,setAutoCalculate] = useState(true);
+  const [calculateRequest,setCalculateRequest] = useState(0);
   const [review,setReview] = useState<{ result:Plan; input:PlanInput; method:Method }>();
-  const [proposal,setProposal] = useState<{ id:string; status:"draft"|"approved"|"received"; inputVersion:number; receiptKey:string }>();
+  const [proposal,setProposal] = useState<{ id:string; status:SavedProposal["status"]; inputVersion:number; receiptKey:string }>();
   const [received,setReceived] = useState<Record<string,number>>({});
-  const [changes,setChanges] = useState<string[]>([]);
-  const [error,setError] = useState("");
+  const [previousResult,setPreviousResult] = useState<Plan>();
+  const [error,setError] = useState<unknown>();
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState("");
   const [reply,setReply] = useState<AssistantReply>();
-  const form = (batch?:Batch):PlanInput => ({
-    ...(batch ? {batch} : {orderNumbers:orders.split(",").map(Number)}), budgetBs:budget || null, endAboveMinimum:minimum,
-  });
+  const saved = useResource<SavedProposal[]>("/purchase-proposals");
+  const selectedOrders = orders ?? sales.map(sale => sale.number);
+  const resumeProposal = (saved: SavedProposal) => {
+    setAutoCalculate(false);
+    setBudget(saved.input.budgetBs ?? "");
+    setMinimum(saved.input.endAboveMinimum);
+    if ("batch" in saved.input) setBatch(saved.input.batch);
+    else { setOrders(saved.input.orderNumbers); setBatch(undefined); }
+    setReview({ result:saved.result,input:saved.input,method:saved.method });
+    setProposal({ id:saved.id,status:saved.status,inputVersion:saved.result.inputVersion,receiptKey:`receipt-${saved.id}` });
+    setReceived(receiptDefaults(saved.result));
+    setPreviousResult(saved.previousResult ?? undefined);
+    setError(undefined);
+  };
+  const editForm = () => {
+    setAutoCalculate(true);
+    setProposal(undefined);
+    setReview(undefined);
+    setPreviousResult(undefined);
+    setError(undefined);
+    setCalculateRequest(n => n + 1);
+  };
+  const validBatch = batch ? batch.every(line => Number.isInteger(line.qty) && line.qty >= 1 && line.qty <= 500) : selectedOrders.length > 0;
+  const validBudget = !budget || /^\d{1,8}(\.\d{1,6})?$/.test(budget);
+  const formInput = validBatch && validBudget ? JSON.stringify({
+    ...(batch ? {batch} : {orderNumbers:selectedOrders}), budgetBs:budget || null, endAboveMinimum:minimum,
+  }) : null;
+  useEffect(() => {
+    if (!autoCalculate || !formInput) return;
+    const input = JSON.parse(formInput) as PlanInput;
+    const request = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const result = await api<Plan>("/purchase-plans/calculate",input,request.signal);
+        if (!request.signal.aborted) setReview({ result,input,method:"form" });
+      } catch (error) {
+        if (!request.signal.aborted) setError(error);
+      }
+    },300);
+    return () => { clearTimeout(timer); request.abort(); };
+  },[autoCalculate,formInput,calculateRequest]);
   const perform = async (action: () => Promise<void>) => {
-    setBusy(true); setError("");
-    try { await action(); } catch (error) { setError(String(error)); }
+    setBusy(true); setError(undefined);
+    try { await action(); } catch (error) { setError(error); }
     finally { setBusy(false); }
   };
   const supply = (id:string) => inventory.find(s => s.id === id);
   const result = review?.result;
-  return <section id="purchases"><h2>Compra para repetir pedidos</h2>
+  const changes = previousResult && result ? planChanges(previousResult,result,i18n) : [];
+  const requestMessages: Readonly<Record<string,string | undefined>> = copy.errors;
+  const errorMessage = error instanceof RequestError ? requestMessages[error.code ?? ""] ?? copy.actionError : copy.actionError;
+  return <section id="purchases"><h2>{copy.heading}</h2>
     <form onSubmit={e => {
       e.preventDefault();
       void perform(async () => {
         const answer = await api<AssistantReply>("/assistant/messages",{ text:message,conversationId:reply?.conversationId });
         setReply(answer); setMessage(""); onModelCall();
         if (answer.kind === "fallback" || answer.result) {
-          if (answer.fields.orderNumbers) { setOrders(answer.fields.orderNumbers.join(",")); setBatch(undefined); }
+          if (answer.fields.orderNumbers) { setOrders(answer.fields.orderNumbers); setBatch(undefined); }
           else if (answer.fields.batch) setBatch(answer.fields.batch);
           if (answer.fields.budgetBs !== null) setBudget(answer.fields.budgetBs);
           if (answer.fields.endAboveMinimum !== null) setMinimum(answer.fields.endAboveMinimum);
         }
         if (answer.result && answer.fields.batch && answer.fields.endAboveMinimum !== null) {
+          setAutoCalculate(false);
           setReview({ result:answer.result,method:answer.provider === "ollama" ? "assistant-local" : "assistant",
             input:{ batch:answer.fields.batch,budgetBs:answer.fields.budgetBs,endAboveMinimum:answer.fields.endAboveMinimum } });
-          setProposal(undefined); setChanges([]);
+          setProposal(undefined); setPreviousResult(undefined);
         }
-        if (answer.kind === "fallback") document.querySelector<HTMLInputElement>("#purchase-budget")?.focus();
+        if (answer.kind === "fallback") {
+          editForm();
+          document.querySelector<HTMLInputElement>("#purchase-budget")?.focus();
+        }
       });
-    }}><label>Asistente de compras<textarea required maxLength={10000} value={message} onChange={e=>setMessage(e.target.value)} placeholder="Repite esos tres pedidos con un presupuesto de 80 Bs."/></label>
-      <button disabled={busy}>Enviar al asistente</button></form>
+    }}><label>{copy.assistant}<textarea required maxLength={10000} value={message} onChange={e=>setMessage(e.target.value)} placeholder={copy.prompt}/></label>
+      <button disabled={busy}>{copy.send}</button></form>
     {reply?.message && <p role="status">{reply.message}</p>}
     {reply?.pricing && <PricingTable result={reply.pricing}/>}
     <form onSubmit={e => {
       e.preventDefault();
-      void perform(async () => {
-        const input = form(batch);
-        setReview({ result:await api("/purchase-plans/calculate",input), input, method:"form" });
-        setProposal(undefined); setChanges([]);
-      });
-    }}><div className="fields">
-      {batch ? <div><p>{batch.map(l=>`${l.qty} × ${l.productId} (${l.mode === "table" ? "mesa" : "para llevar"})`).join(", ")}</p><button type="button" onClick={()=>setBatch(undefined)}>Elegir pedidos</button></div> :
-        <label>Pedidos separados por coma<input required value={orders} onChange={e => setOrders(e.target.value)}/></label>}
-      <label>Presupuesto (Bs)<input id="purchase-budget" type="number" min="0" step="0.01" value={budget} onChange={e => setBudget(e.target.value)}/></label>
-      <label className="check"><input type="checkbox" checked={minimum} onChange={e => setMinimum(e.target.checked)}/> Mantener el mínimo después del próximo lote</label>
-    </div><button disabled={busy}>Calcular compra</button></form>
-    {error && <p role="alert">{error}</p>}
-    {result && review && <div aria-live="polite"><h3>Compra para el lote · {bs(result.total)}</h3>
-      <p>{methodLabels[review.method]} · Presupuesto {result.budget === null ? "sin límite" : bs(result.budget)} · {review.input.endAboveMinimum ? "Mantener el mínimo" : "Puede quedar bajo el mínimo"}</p>
-      {result.shortfall !== null && <p>Faltan {bs(result.shortfall)} en el presupuesto.</p>}
-      {result.remaining !== null && <p>Quedan {bs(result.remaining)} del presupuesto.</p>}
-      <ul>{result.requirements.filter(r => r.toBuy).map(r => <li key={r.supplyId}>{supply(r.supplyId)?.name} · {r.toBuy} {supply(r.supplyId)?.unit} · {bs(r.lineCost)}</li>)}</ul>
-      <p>Reponer hasta el mínimo cuesta <strong>{bs(result.replenishment.total)}</strong>. {result.replenishment.coversBatch ? "Cubre el lote." : "No cubre el lote."}</p>
-      {result.replenishment.missing.length > 0 && <ul>{result.replenishment.missing.map(line => <li key={line.supplyId}>Faltan {line.short} {supply(line.supplyId)?.unit} de {supply(line.supplyId)?.name} después de reponer</li>)}</ul>}
-      {result.feasible && !proposal && <button disabled={busy} onClick={() => void perform(async () => {
+      if (formInput) editForm();
+    }}><fieldset disabled={busy}>
+      <legend>{copy.batchBudget}</legend>
+      <label>{copy.batchSource}<select value={batch ? "custom" : "orders"} onChange={e => {
+        setBatch(e.target.value === "custom" ? [{ productId:products[0].id,qty:1,mode:"table" }] : undefined);
+        editForm();
+      }}><option value="orders">{copy.repeat}</option><option value="custom">{copy.custom}</option></select></label>
+      {batch ? <div>
+        {batch.map((line,index) => {
+          const updateLine = (change: Partial<Batch[number]>) => {
+            setBatch(batch.map((item,i) => i === index ? { ...item,...change } : item));
+            editForm();
+          };
+          return <div className="fields" key={index}>
+            <label>{copy.product}<select value={line.productId} onChange={e => updateLine({ productId:e.target.value })}>
+              {products.map(product => <option key={product.id} value={product.id}>{productName(product.id,product.name)}</option>)}
+            </select></label>
+            <label>{copy.qty}<input type="number" min="1" max="500" required value={line.qty || ""} onChange={e => updateLine({ qty:e.target.valueAsNumber || 0 })}/></label>
+            <label>{copy.service}<select value={line.mode} onChange={e => updateLine({ mode:e.target.value === "table" ? "table" : "takeaway" })}>
+              <option value="table">{copy.dineIn}</option><option value="takeaway">{messages.station.takeaway}</option>
+            </select></label>
+            <button type="button" disabled={batch.length === 1} onClick={() => { setBatch(batch.filter((_,i) => i !== index)); editForm(); }}>{copy.remove}</button>
+          </div>;
+        })}
+        <button type="button" disabled={batch.length >= 100} onClick={() => {
+          setBatch([...batch,{ productId:products[0].id,qty:1,mode:"table" }]); editForm();
+        }}>{copy.add}</button>
+      </div> : <div className="fields">
+        {sales.length === 0 && <p>{copy.emptyOrders}</p>}
+        {sales.map(({ number }) => <label key={number} className="check"><input type="checkbox" checked={selectedOrders.includes(number)}
+          onChange={e => { setOrders(e.target.checked ? [...selectedOrders,number] : selectedOrders.filter(n => n !== number)); editForm(); }}/> {messages.station.order(String(number))}</label>)}
+      </div>}
+      <div className="fields">
+        <label>{copy.budget} (Bs)<input id="purchase-budget" type="number" min="0" step="0.01" value={budget} onChange={e => { setBudget(e.target.value); editForm(); }}/></label>
+        <label className="check"><input type="checkbox" checked={!minimum} onChange={e => { setMinimum(!e.target.checked); editForm(); }}/> {copy.allowBelow}</label>
+      </div>
+      <button disabled={!formInput}>{copy.calculate}</button>
+    </fieldset></form>
+    {saved.error && <p role="alert">{copy.loadError}</p>}
+    {saved.data && saved.data.length > 0 && <details open={!proposal}><summary>{copy.saved}</summary><ul>
+      {saved.data.map(item => <li key={item.id}><button type="button" disabled={busy} onClick={() => resumeProposal(item)}>
+        {copy.status[item.status]} · {money(item.result.total)} · {copy.method[item.method]} · {item.id.slice(0,8)}
+      </button></li>)}
+    </ul></details>}
+    {error != null && <p role="alert">{errorMessage}</p>}
+    {result && review && <div>
+      <PurchaseReview result={result} method={review.method} input={review.input} inventory={inventory}/>
+      {result.feasible && result.requirements.some(line => line.toBuy > 0) && !proposal && <button disabled={busy} onClick={() => void perform(async () => {
         const saved = await api<{ id:string }>("/purchase-proposals",{ input:review.input,inputVersion:result.inputVersion,method:review.method });
-        setProposal({ id:saved.id,status:"draft",inputVersion:result.inputVersion,receiptKey:newKey() });
-      })}>Guardar propuesta</button>}
-      {changes.length > 0 && <div role="alert"><p>El inventario o una cotización cambió. Revisa los nuevos montos y aprueba de nuevo.</p><ul>{changes.map(change => <li key={change}>{change}</li>)}</ul></div>}
-      {proposal?.status === "draft" && result.feasible && <button disabled={busy} onClick={() => void perform(async () => {
+        setAutoCalculate(false);
+        setProposal({ id:saved.id,status:"draft",inputVersion:result.inputVersion,receiptKey:`receipt-${saved.id}` });
+      })}>{copy.save}</button>}
+      {changes.length > 0 && <div role="alert"><p>{copy.readyToApprove}</p><ul>{changes.map(change => <li key={change}>{change}</li>)}</ul></div>}
+      {(proposal?.status === "draft" || proposal?.status === "stale") && result.feasible && result.requirements.some(line => line.toBuy > 0) && <button disabled={busy} onClick={() => void perform(async () => {
         try {
-          await api(`/purchase-proposals/${proposal.id}/approve`,{ inputVersion:proposal.inputVersion });
-          setChanges([]);
-          setReceived(Object.fromEntries(result.requirements.filter(r => r.toBuy).map(r => [r.supplyId,r.toBuy])));
-          setProposal({ ...proposal,status:"approved" });
+          const approved = await api<{status:"approved"|"received"}>(`/purchase-proposals/${proposal.id}/approve`,{ inputVersion:proposal.inputVersion });
+          setPreviousResult(undefined);
+          setReceived(receiptDefaults(result));
+          setProposal({ ...proposal,status:approved.status });
         } catch (err) {
           if (!(err instanceof RequestError) || err.code !== "STALE_INPUTS") throw err;
           const latest = (err.details as { result:Plan }).result;
-          setChanges(planChanges(result,latest));
+          setPreviousResult(result);
           setReview({ ...review,result:latest });
-          setProposal({ ...proposal,inputVersion:latest.inputVersion });
+          setProposal({ ...proposal,status:"stale",inputVersion:latest.inputVersion });
         }
-      })}>Aprobar compra</button>}
+      })}>{copy.approve}</button>}
+      {proposal?.status === "approved" && <SupplierOrders key={proposal.id} proposalId={proposal.id} result={result} inventory={inventory}/>}
       {proposal?.status === "approved" && <form onSubmit={e => {
         e.preventDefault();
         void perform(async () => {
@@ -402,11 +619,11 @@ function Purchase({ inventory, onModelCall }: { inventory:Supply[]; onModelCall:
             lines:Object.entries(received).map(([supplyId,qtyReceived]) => ({ supplyId,qtyReceived })) });
           setProposal({ ...proposal,status:"received" });
         });
-      }}><p>Compra aprobada. Registra lo que llegó; puede diferir de lo pedido.</p><div className="fields">
-        {Object.entries(received).map(([supplyId,qty]) => <label key={supplyId}>{supply(supplyId)?.name} ({supply(supplyId)?.unit})
+      }}><p>{copy.receiptHelp}</p><div className="fields">
+        {Object.entries(received).map(([supplyId,qty]) => <label key={supplyId}>{supplyName(supplyId,supply(supplyId)?.name ?? supplyId)} ({supply(supplyId)?.unit})
           <input type="number" min="0" step="1" required value={qty} onChange={e => setReceived({ ...received,[supplyId]:e.target.valueAsNumber })}/></label>)}
-      </div><button disabled={busy}>Registrar recepción</button></form>}
-      {proposal?.status === "received" && <p>Recepción registrada en el inventario.</p>}
+      </div><button disabled={busy}>{copy.receive}</button></form>}
+      {proposal?.status === "received" && <p>{copy.received}</p>}
     </div>}
   </section>;
 }
@@ -453,40 +670,51 @@ function Manager() {
   const { data,error,stale,refresh } = useResource<Summary>("/manager/summary");
   const connectivity = useResource<Connectivity>("/connectivity");
   if (!data) return <p role="status">{error || "Cargando gerencia…"}</p>;
+  const purchase = <Purchase inventory={data.inventory} sales={data.sales} onModelCall={() => void connectivity.refresh()}/>;
+  if (location.pathname === "/manager/purchase") return <>
+    <h1>Compras</h1><a href="/manager">Volver a gerencia</a><ConnectionLabel status={connectivity.data}/>
+    {stale && <p role="status">Sin conexión. Los datos pueden estar desactualizados.</p>}
+    {purchase}
+  </>;
   const percent = (price:number,cost:number) => (Math.round((price-cost) * 1000 / price) / 10).toFixed(1) + "%";
-  return <><h1>Gerencia</h1><ConnectionLabel status={connectivity.data}/><nav className="jump"><a href="#sales">Ventas</a><a href="#inventory">Inventario</a><a href="#quotes">Cotizaciones</a><a href="#margins">Márgenes</a><a href="#purchases">Compras</a></nav>
+  return <><h1>Gerencia</h1><ConnectionLabel status={connectivity.data}/><nav className="jump"><a href="#sales">Ventas</a><a href="#inventory">Inventario</a><a href="#quotes">Cotizaciones</a><a href="#margins">Márgenes</a><a href="#purchases">Compras</a><a href="#lan-joins">Conectar dispositivos</a></nav>
     {stale && <p role="status">Sin conexión. Los datos pueden estar desactualizados.</p>}
     <section id="sales"><h2>Ventas del servicio</h2><dl className="sales">
       <div><dt>Ingresos</dt><dd>{bs(data.live.revenue)}</dd></div><div><dt>Pedidos</dt><dd>{data.live.orderCount}</dd></div>
       <div><dt>Contribución registrada</dt><dd>{bs(data.live.contribution)}</dd></div>
     </dl><ul>{data.sales.map(s => <li key={s.number} id={`sale-${s.number}`}>Pedido {s.number} · {bs(s.total)}</li>)}</ul>
     <ul aria-label="Porciones vendidas">{data.productsSold.map(p => <li key={p.productId}>{p.qty} × {data.margins.find(m => m.id === p.productId)?.name}</li>)}</ul>
-    <details><summary>Antes del inventario inicial</summary><ul>{data.historicalOrders.map(o => <li key={o.id}>{o.id} · Entregado</li>)}</ul></details></section>
-    <section id="inventory"><h2>Inventario</h2>{data.batchCoverage !== null && <p>Lotes completos como el actual con el inventario disponible: {data.batchCoverage}</p>}<div className="scroll"><table><thead><tr><th>Insumo</th><th>Disponible</th><th>Mínimo</th><th>Estado</th></tr></thead>
+    <details><summary>Pedidos anteriores al inventario inicial</summary><p>Registros históricos; no se descuentan del inventario inicial.</p><ul>{data.historicalOrders.map(o => <li key={o.id}>{o.id} · Entregado</li>)}</ul></details></section>
+    <section id="inventory"><h2>Inventario</h2>{data.batchCoverage !== null && <p>Lotes completos como el actual con el inventario disponible: {data.batchCoverage}</p>}<div className="scroll"><table><thead><tr><th>Insumo</th><th>Disponible</th><th>Mínimo</th><th>Estado</th><th>Conciliación</th></tr></thead>
       <tbody>{data.inventory.map(s => <tr key={s.id}><th><a href={`/manager/inventory/${s.id}`}>{s.name}</a></th><td>{s.onHand} {s.unit}</td>
-      <td>{s.minimum} {s.unit}</td><td className={s.onHand<s.minimum ? "warning" : ""}>{s.onHand<s.minimum ? "Bajo mínimo" : "Disponible"}</td></tr>)}</tbody></table></div></section>
+      <td>{s.minimum} {s.unit}</td><td className={s.onHand<s.minimum ? "warning" : ""}>{s.onHand<s.minimum ? "Bajo mínimo" : "Disponible"}</td><td><a href={`/manager/inventory/${s.id}`}>{s.reconciled ? "✓ Conciliado" : "⚠ Revisar balance"}</a></td></tr>)}</tbody></table></div></section>
     <Quotes summary={data} refresh={refresh} onModelCall={() => void connectivity.refresh()}/>
     <section id="margins"><h2>Márgenes por producto</h2><div className="scroll"><table><thead><tr><th>Producto</th><th>Precio</th><th>Costo anterior → actual</th><th>Contribución anterior → actual</th><th>Margen anterior → actual</th></tr></thead>
       <tbody>{data.margins.map(m => <tr key={m.id}><th>{m.name}</th><td>{bs(m.price)}</td><td>{exactBs(m.previousCost)} → {exactBs(m.currentCost)}</td><td>{exactBs(m.price-m.previousCost)} → {exactBs(m.price-m.currentCost)}</td>
       <td>{percent(m.price,m.previousCost)} → {percent(m.price,m.currentCost)}</td></tr>)}</tbody></table></div>
       <p>Contribución del lote a costo anterior {bs(data.live.revenue-data.previousBatchCost)} · A costo actual {bs(data.live.revenue-data.batchCost)} · Envases {bs(data.packagingCost)}</p>
       <PricingPanel/></section>
-    <Purchase inventory={data.inventory} onModelCall={() => void connectivity.refresh()}/></>;
+    {purchase}
+    <LanJoin roles={roles}/></>;
 }
 
 function Ledger() {
   const id = location.pathname.split("/").at(-1);
   const { data,error } = useResource<{ supply:Supply; opening:number; onHand:number; reconciled:boolean; movements:{ id:number; refId:string; delta:number; balanceAfter:number; kind:string; actorRole:string; at:string; breakdown:{name:string; productId:string; portions:number; qtyPerPortion:number}[] }[]; historicalWaste:{id:string; qty:number}[] }>("/inventory/" + id + "/ledger");
+  const history = useResource<Summary>("/manager/summary");
   const [kind,setKind] = useState("");
   if (!data) return <p role="status">{error || "Cargando movimientos…"}</p>;
   return <section><a href="/manager#inventory">Volver a inventario</a><h1>{data.supply.name}</h1>
-    <p>{data.onHand} {data.supply.unit} disponibles · {data.reconciled ? "Conciliado" : "Revisar balance"}</p>
-    <label>Movimientos<select value={kind} onChange={e => setKind(e.target.value)}><option value="">Todos</option><option value="sale">Ventas</option><option value="receipt">Recepciones</option></select></label>
+    <p>{data.onHand} {data.supply.unit} disponibles · {data.reconciled ? "✓ Conciliado" : "⚠ Revisar balance"}</p>
+    <p>Inventario inicial + movimientos = disponible: {data.opening} {data.supply.unit} {data.movements.reduce((sum,m) => sum + m.delta,0) < 0 ? "−" : "+"} {Math.abs(data.movements.reduce((sum,m) => sum + m.delta,0))} {data.supply.unit} = {data.onHand} {data.supply.unit}</p>
+    <label>Movimientos<select value={kind} onChange={e => setKind(e.target.value)}><option value="">Todos</option><option value="sale">Ventas</option><option value="receipt">Recepciones</option><option value="waste">Mermas</option><option value="adjustment">Ajustes</option></select></label>
     <div className="scroll"><table><thead><tr><th>Movimiento</th><th>Cantidad</th><th>Balance</th><th>Rol y fecha</th></tr></thead><tbody>
-      <tr><th>Inventario inicial</th><td></td><td>{data.opening}</td><td></td></tr>
-      {data.movements.filter(m => !kind || kind === m.kind).map(m => <tr key={m.id}><th>{m.kind === "sale" ? <a href={`/manager#sale-${m.refId}`}>Pedido {m.refId}</a> : m.refId}{m.breakdown.map((line,i) => <small key={i}>{line.portions} × {line.name} · {line.qtyPerPortion} {data.supply.unit}/porción</small>)}</th><td>{m.delta>0 ? "+" : ""}{m.delta}</td><td>{m.balanceAfter}</td><td>{roles[m.actorRole as Role]} · {new Date(m.at).toLocaleString("es-BO")}</td></tr>)}
+      <tr><th>Inventario inicial</th><td>—</td><td>{data.opening} {data.supply.unit}</td><td>—</td></tr>
+      {data.movements.filter(m => !kind || kind === m.kind).map(m => <tr key={m.id}><th>{m.kind === "sale" ? <a href={`/manager#sale-${m.refId}`}>Pedido {m.refId}</a> : `${m.kind === "receipt" ? "Recepción" : m.kind === "waste" ? "Merma" : "Ajuste"} · ${m.refId}`}{m.breakdown.map((line,i) => <small key={i}>{line.portions} × {line.name} · {line.qtyPerPortion} {data.supply.unit}/porción</small>)}</th><td>{m.delta>0 ? "+" : ""}{m.delta} {data.supply.unit}</td><td>{m.balanceAfter} {data.supply.unit}</td><td>{roles[m.actorRole as Role]} · {new Date(m.at).toLocaleString("es-BO")}</td></tr>)}
     </tbody></table></div>
-    <details><summary>Merma anterior al inventario inicial</summary><ul>{data.historicalWaste.map(w => <li key={w.id}>{w.id} · {w.qty} {data.supply.unit}</li>)}</ul></details></section>;
+    <details><summary>Registros anteriores al inventario inicial</summary><p>Estos registros son históricos; no se descuentan del inventario inicial.</p>
+      <h2>Pedidos entregados</h2>{history.error && <p role="alert">No se pudieron cargar los pedidos históricos.</p>}<ul>{history.data?.historicalOrders.map(o => <li key={o.id}>{o.id} · Entregado</li>)}</ul>
+      <h2>Merma de este insumo</h2>{data.historicalWaste.length ? <ul>{data.historicalWaste.map(w => <li key={w.id}>{w.id} · {w.qty} {data.supply.unit}</li>)}</ul> : <p>Sin registros.</p>}</details></section>;
 }
 
 function Evidence() {
@@ -512,18 +740,26 @@ function Evidence() {
 }
 
 function App() {
+  const { language, setLanguage, messages: { shell } } = useI18n();
   const [session,setSession] = useState<Role>();
   const [pin,setPin] = useState("");
-  const [error,setError] = useState("");
+  const [signInFailed,setSignInFailed] = useState(false);
   useEffect(() => { api<{ role:Role }>("/session").then(s => setSession(s.role)).catch(() => {}); },[]);
-  return <><header className="top"><a className="brand" href="/">locotOS</a><nav aria-label="Puestos">{Object.entries(roles).map(([route,label]) => <a key={route} href={"/"+route} aria-current={route === activeRole ? "page" : undefined}>{label}</a>)}</nav></header>
-    <main>{location.pathname === "/evidence" ? <Evidence/> : !activeRole ? <section><h1>Silpanchería El Valle</h1><p>Elige tu puesto para iniciar el servicio.</p></section>
-      : session !== activeRole ? <section className="signin"><h1>{roles[activeRole]}</h1><form onSubmit={async e => {
+  return <><header className="top">
+    <a className="brand" href="/">locotOS</a>
+    <nav aria-label={shell.stations}>{Object.entries(shell.roles).map(([route,label]) => <a key={route} href={"/"+route} aria-current={route === activeRole ? "page" : undefined}>{label}</a>)}</nav>
+    <select aria-label={shell.language} value={language} onChange={event => setLanguage(event.target.value === "en" ? "en" : "es")}>
+      <option value="es" lang="es">{shell.spanish}</option>
+      <option value="en" lang="en">{shell.english}</option>
+    </select>
+  </header>
+    <main>{location.pathname === "/evidence" ? <Evidence/> : !activeRole ? <section><h1>{shell.restaurant}</h1><p>{shell.chooseStation}</p></section>
+      : session !== activeRole ? <section className="signin"><h1>{shell.roles[activeRole]}</h1><form onSubmit={async e => {
         e.preventDefault();
-        try { await api("/session",{ role:activeRole,pin }); setSession(activeRole); setError(""); }
-        catch { setError("No se pudo ingresar. Revisa el PIN y la conexión."); }
-      }}><label>PIN de demostración<input autoComplete="current-password" type="password" inputMode="numeric" pattern="[0-9]{4}" required value={pin} onChange={e => setPin(e.target.value)}/></label>
-      <button>Ingresar</button></form>{error && <p role="alert">{error}</p>}</section>
+        try { await api("/session",{ role:activeRole,pin }); setSession(activeRole); setSignInFailed(false); }
+        catch { setSignInFailed(true); }
+      }}><label>{shell.demonstrationPin}<input autoComplete="current-password" type="password" inputMode="numeric" pattern="[0-9]{4}" required value={pin} onChange={e => setPin(e.target.value)}/></label>
+      <button>{shell.signIn}</button></form>{signInFailed && <p role="alert">{shell.signInError}</p>}</section>
       : activeRole === "cashier" ? <Cashier/> : activeRole === "manager" ? location.pathname.includes("/inventory/") ? <Ledger/> : <Manager/> : <Station station={activeRole}/>}</main></>;
 }
-createRoot(document.getElementById("root")!).render(<App/>);
+createRoot(document.getElementById("root")!).render(<LanguageProvider><App/></LanguageProvider>);

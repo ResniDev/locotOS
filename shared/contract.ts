@@ -41,6 +41,11 @@ export const receiveRequest = z.object({
   idempotencyKey:z.string().min(1).max(128),
   lines:z.array(z.object({ supplyId:z.string(),qtyReceived:z.int().nonnegative().max(10_000_000) })).min(1).max(13),
 });
+export const dispatchRequest = z.strictObject({ supplierId:z.string().min(1), sent:z.boolean() });
+export const dispatchResponse = z.strictObject({
+  sent:z.array(z.strictObject({ supplierId:z.string(), sentAt:z.iso.datetime() })),
+});
+export type DispatchResponse = z.infer<typeof dispatchResponse>;
 const amount = z.int().nonnegative().nullable();
 const purchaseLine = z.object({
   supplyId:z.string(),needed:z.int().nonnegative(),onHand:z.int(),toBuy:z.int().nonnegative(),
@@ -78,12 +83,17 @@ export const pricingResult = z.object({
 export type PricingResult = z.infer<typeof pricingResult>;
 // Response schemas are strict so a port of the server that adds or renames a field fails the example check.
 const amountBs = z.int().nonnegative();
+const portionAvailability = z.strictObject({
+  portions: z.int().nonnegative(), limitingSupplyId: z.string(), onHand: z.int(),
+});
 export const menuResponse = z.strictObject({ products:z.array(z.strictObject({
   id:z.string(), name:z.string(), price:amountBs, station,
   recipe:z.array(z.strictObject({ supplyId:z.string(), qty:z.int().positive() })),
+  availability: z.strictObject({ table: portionAvailability, takeaway: portionAvailability }),
 })) });
+export type MenuResponse = z.infer<typeof menuResponse>;
 export const ticketList = z.array(z.strictObject({
-  id:z.int().positive(), saleNumber:z.int().min(101), station, status:ticketStatus,
+  id:z.int().positive(), saleNumber:z.int().min(101), station, status:ticketStatus, mode, table:z.int().min(1).max(20).nullable(),
   pendingAt:z.iso.datetime(), inPreparationAt:z.iso.datetime().nullable(), readyAt:z.iso.datetime().nullable(),
   lines:z.array(z.strictObject({ qty:z.int().positive(), name:z.string() })),
 }));
@@ -106,6 +116,11 @@ export const ledgerResponse = z.strictObject({
   historicalWaste:z.array(z.strictObject({ id:z.string(), date:z.iso.date(), supplyId:z.string(), qty:z.int().positive() })),
 });
 export const proposalResponse = z.strictObject({ id:z.uuid(), result:purchaseResult, method:proposalMethod, status:z.literal("draft") });
+export const savedProposal = proposalResponse.extend({
+  input:planRequest,
+  status:z.enum(["draft","stale","approved","received"]),
+  previousResult:purchaseResult.optional(),
+});
 export const approveResponse = z.strictObject({ id:z.uuid(), status:z.enum(["approved","received"]), approvedAt:z.iso.datetime(), approvedBy:role });
 export const receiveResponse = z.strictObject({ id:z.uuid(), at:z.iso.datetime(), lines:receiveRequest.shape.lines, created:z.boolean() });
 const providerStatus = z.enum(["reachable","unreachable","unknown"]);
@@ -115,3 +130,4 @@ export type Role = z.infer<typeof role>;
 export type TicketStatus = z.infer<typeof ticketStatus>;
 export type Batch = z.infer<typeof purchaseRequest>["batch"];
 export type PurchaseResult = z.infer<typeof purchaseResult>;
+export type SavedProposal = z.infer<typeof savedProposal>;

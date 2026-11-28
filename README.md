@@ -13,7 +13,7 @@ npm run setup
 npm run demo
 ```
 
-Open the printed LAN address on each device, with the devices on the same network as the server. Use `http://localhost:3000` on the server laptop.
+Connect each device to the server's network and scan its role's QR code from the demo terminal or the manager's **Conectar dispositivos** section. You can also open the URL under the QR code. Use `http://localhost:3000` on the server laptop. If the server advertises the wrong interface, set `LOCOTOS_LAN_IP` to the server's IPv4 address on the demo network before running `npm run demo`.
 
 | View | Route | Demo-only PIN |
 |---|---|---|
@@ -23,7 +23,24 @@ Open the printed LAN address on each device, with the devices on the same networ
 | Manager | `/manager` | 1004 |
 | Evaluation | `/evidence` | — |
 
-Sales and stock persist in `data/locotos.sqlite`. To start another rehearsal from the opening snapshot, stop the server and run `npm run demo:reset -- --yes`. The reset rebuilds every table, so run it after pulling a schema change. To verify the build, run `npm run typecheck`, `npm test`, and `npm run build`. Each API endpoint has a request and response example in `shared/examples/api/`, checked against the schemas in `shared/contract.ts`. After changing a response, run `npm run examples` and commit the result; `npm test` fails while they differ.
+Sales and stock persist in `data/locotos.sqlite`. To start another rehearsal from the opening snapshot, stop the server and run `npm run demo:reset -- --yes`. The reset rebuilds every table, so run it after pulling a schema change. To verify the build, run `npm run typecheck`, `npm test`, and `npm run build`. The [API examples](shared/examples/api/) are checked against the schemas in `shared/contract.ts`. When an example response changes, regenerate it with `npm run examples`.
+
+Use the [rehearsal runbook](REHEARSAL.md) to reset to a later checkpoint and verify the scenario across devices.
+
+## Postgres storage
+
+Use the local Postgres demo on a laptop that needs to work without internet. The first start applies the migrations and opening seed to `data/postgres`. Subsequent starts reuse that directory. Existing SQLite data stays in its separate database.
+
+```sh
+npm run setup -- --postgres
+npm run demo:postgres
+```
+
+To reset the local Postgres demo, stop it and run `npm run demo:reset -- --yes --postgres --checkpoint=opening`. Any of the rehearsal checkpoints can be used. Set `LOCOTOS_POSTGRES_DIR` to select another local Postgres directory.
+
+For a Supabase project, apply the [migrations](supabase/migrations/) in order and load the [opening seed](supabase/seed.sql) with the migration owner. The [Supabase CLI configuration](supabase/config.toml) includes the seed and keeps the application schema outside the Data API. Provision a dedicated login that inherits `locotos_server` and has no superuser, RLS bypass, schema ownership, or administrative grants. Pass its direct or session-pooler connection URI to the server as `LOCOTOS_DATABASE_URL` and run `npm run demo`. Hosted connections verify TLS. The runtime checks the role and seed on startup, and the demo reset command refuses remote URLs.
+
+Application tables live in the private `locotos` schema with row-level security. The API uses the server-only Postgres login and checks each operator's demo session. Quote photos are processed on request. Sales, movements, proposals, physical receipts, supplier sent marks, and AI run metrics are persisted in the database.
 
 ## Assistant configuration
 
@@ -44,4 +61,6 @@ Run the [golden set](evals/cases/golden.json) with `npm run eval -- --provider=o
 | [Features](FEATURES.md) | The planned MVP and the checks that define success |
 | [Design ideas](IDEAS.md) | Astra discussion notes, scope decisions, and experiments worth revisiting |
 | [Best practices](BEST_PRACTICES.md) | Order integrity, local operation, AI evaluation, and demo rehearsal |
+| [Demo script](DEMO_SCRIPT.md) | Timed narration, failure fallbacks, and the submission checklist |
+| [Impact](IMPACT.md) | Scenario figures, viability assumptions, and questions for the pitch |
 | [Agent instructions](AGENTS.md) | How to choose a source, edit the right file, and verify a change |

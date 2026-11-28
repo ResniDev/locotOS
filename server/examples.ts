@@ -24,6 +24,9 @@ export const endpoints: Record<string,Schemas> = {
   "purchase-calculate": { request:contract.orderBatchRequest, response:contract.purchaseResult },
   "proposal-create": { request:contract.proposalRequest, response:contract.proposalResponse },
   "proposal-approve": { request:contract.approveRequest, response:contract.approveResponse },
+  "proposal-list": { response:contract.savedProposal.array() },
+  "supplier-dispatch": { request:contract.dispatchRequest, response:contract.dispatchResponse },
+  "supplier-dispatch-list": { response:contract.dispatchResponse },
   "proposal-receive": { request:contract.receiveRequest, response:contract.receiveResponse },
   "pricing-scenarios": { request:contract.pricingRequest, response:contract.pricingResult },
   "connectivity": { response:contract.connectivityResponse },
@@ -65,6 +68,11 @@ export async function collectExamples() {
     const result: contract.PurchaseResult = await call("purchase-calculate","manager","/purchase-plans/calculate",plan);
     const proposal: { id:string } = await call("proposal-create","manager","/purchase-proposals",{ input:plan,inputVersion:result.inputVersion,method:"form" });
     await call("proposal-approve","manager",`/purchase-proposals/${proposal.id}/approve`,{ inputVersion:result.inputVersion });
+    await call("proposal-list","manager","/purchase-proposals");
+    const supplier = result.requirements.find(line => line.toBuy > 0)!;
+    const dispatchPath = `/purchase-proposals/${proposal.id}/supplier-dispatches`;
+    await call("supplier-dispatch","manager",dispatchPath,{ supplierId:supplier.supplierId,sent:true });
+    await call("supplier-dispatch-list","manager",dispatchPath);
     await call("proposal-receive","manager",`/purchase-proposals/${proposal.id}/receive`,{ idempotencyKey:"example-receipt",
       lines:result.requirements.filter(line => line.toBuy).map(line => ({ supplyId:line.supplyId,qtyReceived:line.toBuy })) });
     await call("pricing-scenarios","manager","/pricing/scenarios",{ productIds:["PROD-01","PROD-03"],target:"keepMarginPct" });

@@ -5,6 +5,7 @@ import { serve } from "@hono/node-server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createApp, demoPins } from "./app.js";
 import { openDatabase } from "./db.js";
+import { menuResponse, savedProposal } from "../shared/contract.js";
 import { formatBs, normalizeQuote } from "../shared/money.js";
 import { grounded, type ProviderResult } from "./ai/assistant.js";
 import type { Role } from "../shared/contract.js";
@@ -58,13 +59,38 @@ test("seed and exact money preserve source history and opening costs", async () 
   expect(data.margins.map((m: { currentCost:number }) => m.currentCost)).toEqual(expected.beforeCosts);
 });
 
+test("demo sessions and role guards survive reopening the database", async () => {
+  const reopened = openDatabase(join(folder,"demo.sqlite"));
+  try {
+    const app = createApp(reopened);
+    const credential = { cookie:cookies.cashier };
+    const current = await app.request("/api/session",{ headers:credential });
+    expect(await current.json()).toEqual({ role:"cashier" });
+    expect((await app.request("/api/tickets?station=kitchen",{ headers:credential })).status).toBe(403);
+
+    const rotation = await app.request("/api/session",{
+      method:"POST", headers:credential, body:JSON.stringify({ role:"manager",pin:demoPins.manager }),
+    });
+    expect(rotation.status).toBe(200);
+    expect((await app.request("/api/session",{ headers:credential })).status).toBe(401);
+    const replacement = rotation.headers.get("set-cookie")!.split(";")[0];
+    const afterRotation = await app.request("/api/session",{ headers:{ cookie:replacement } });
+    expect(await afterRotation.json()).toEqual({ role:"manager" });
+  } finally {
+    reopened.close();
+  }
+});
+
 test("official quote, sales, ledgers, and purchases agree through the HTTP API", async () => {
+  const menu = async () => menuResponse.parse((await request("/menu","cashier")).data).products;
+  expect((await menu()).map(product => product.availability.table.portions)).toEqual([17,12,22,7,48]);
   expect((await request("/quotes","cashier",quote)).status).toBe(403);
   expect((await request("/quotes","manager",quote)).data.unitCost).toBe(56000);
   expect(db.prepare("SELECT COUNT(*) FROM stock_movements").pluck().get()).toBe(0);
   const accepted = await Promise.all(sales.map((sale: unknown) => request("/sales","cashier",sale)));
   expect(accepted.map(res => res.status)).toEqual([201,201,201]);
   expect(accepted.map(res => res.data.total)).toEqual([208000000,216000000,80000000]);
+  expect((await menu()).map(product => product.availability.table.portions)).toEqual([3,2,4,1,44]);
   const numbers = accepted.map(res => res.data.number);
   expect([...numbers].sort()).toEqual([101,102,103]);
   const { data } = await request("/manager/summary","manager");
@@ -74,6 +100,7 @@ test("official quote, sales, ledgers, and purchases agree through the HTTP API",
   expect(data.packagingCost).toBe(expected.packagingCost);
   expect(data.margins.map((m: { currentCost:number }) => m.currentCost)).toEqual(expected.afterCosts);
   expect(data.inventory.filter((s: { onHand:number; minimum:number }) => s.onHand<s.minimum).map((s: { id:string }) => s.id)).toEqual(expected.alerts);
+  expect(data.inventory.every((s: { reconciled:boolean }) => s.reconciled)).toBe(true);
   for (const [i,onHand] of expected.onHand.entries()) {
     const { data: ledger } = await request("/inventory/INS-"+String(i+1).padStart(2,"0")+"/ledger","manager");
     expect(ledger.reconciled).toBe(true);
@@ -120,24 +147,48 @@ test("official quote, sales, ledgers, and purchases agree through the HTTP API",
   expect((await request("/manager/summary","manager")).data.live.contribution).toBe(expected.contribution);
   db.prepare("INSERT INTO stock_movements (supplyId,delta,kind,refType,refId,actorRole,at) VALUES ('INS-01',-140,'sale','sale',?,'cashier',?)").run(String(numbers[0]),new Date().toISOString());
   expect((await request("/inventory/INS-01/ledger","manager")).data.reconciled).toBe(false);
+  expect((await request("/manager/summary","manager")).data.inventory.find((s: { id:string }) => s.id === "INS-01").reconciled).toBe(false);
   const restarted = openDatabase(join(folder,"demo.sqlite"));
   expect(restarted.prepare("SELECT COUNT(*) FROM sales").pluck().get()).toBe(3);
   restarted.close();
 });
 
+test("menu availability considers eggs and takeaway containers", async () => {
+  db.prepare("UPDATE inventory_snapshot SET qty = ? WHERE supplyId = ?").run(2,"INS-04");
+  db.prepare("UPDATE inventory_snapshot SET qty = ? WHERE supplyId = ?").run(1,"INS-13");
+  const [classic] = menuResponse.parse((await request("/menu","cashier")).data).products;
+  expect(classic.availability).toEqual({
+    table: { portions:2, limitingSupplyId:"INS-04", onHand:2 },
+    takeaway: { portions:1, limitingSupplyId:"INS-13", onHand:1 },
+  });
+});
+
 test("two cashiers compete for the last stock and a shortage rolls back", async () => {
-  const filling = { mode:"table",table:1,idempotencyKey:"fill",lines:[{productId:"PROD-01",qty:16}] };
-  expect((await request("/sales","cashier",filling)).status).toBe(201);
-  const last = { ...filling,lines:[{productId:"PROD-01",qty:1}] };
+  db.prepare("UPDATE inventory_snapshot SET qty=140 WHERE supplyId='INS-01'").run();
+  const last = { mode:"table",table:1,lines:[{productId:"PROD-01",qty:1}] };
   const results = await Promise.all(["last-a","last-b"].map(idempotencyKey => request("/sales","cashier",{ ...last,idempotencyKey })));
   expect(results.map(r=>r.status).sort()).toEqual([201,409]);
-  expect(db.prepare("SELECT COUNT(*) FROM sales").pluck().get()).toBe(2);
+  expect(results.find(result => result.status === 409)?.data.error.code).toBe("INSUFFICIENT_STOCK");
+  expect(db.prepare("SELECT COUNT(*) FROM sales").pluck().get()).toBe(1);
+  expect(db.prepare("SELECT COUNT(*) FROM tickets").pluck().get()).toBe(1);
   const before = db.prepare("SELECT COUNT(*) FROM stock_movements").pluck().get();
-  const short = await request("/sales","cashier",{ ...filling,idempotencyKey:"short",lines:[{productId:"PROD-01",qty:500}] });
+  const short = await request("/sales","cashier",{ ...last,idempotencyKey:"short",lines:[{productId:"PROD-01",qty:500}] });
   expect(short.data.error.details.length).toBeGreaterThan(1);
+  expect(db.prepare("SELECT COUNT(*) FROM sales").pluck().get()).toBe(1);
+  expect(db.prepare("SELECT COUNT(*) FROM tickets").pluck().get()).toBe(1);
   expect(db.prepare("SELECT COUNT(*) FROM stock_movements").pluck().get()).toBe(before);
-  expect((await request("/sales","cashier",{ ...filling,table:2 })).data.error.code).toBe("IDEMPOTENCY_KEY_REUSED");
-  expect((await request("/sales","cashier",{ ...filling,idempotencyKey:"table-21",table:21 })).status).toBe(422);
+  expect((await request("/sales","cashier",{ ...last,idempotencyKey:"table-21",table:21 })).status).toBe(422);
+});
+
+test("ten concurrent submissions with one key create one order and one set of movements", async () => {
+  const sale = { mode:"table",table:1,idempotencyKey:"repeated",lines:[{productId:"PROD-01",qty:1}] };
+  const results = await Promise.all(Array.from({ length:10 }, () => request("/sales","cashier",sale)));
+  expect(results.map(result => result.status).sort()).toEqual([...Array(9).fill(200),201]);
+  expect(new Set(results.map(result => result.data.number))).toEqual(new Set([101]));
+  expect(db.prepare("SELECT COUNT(*) FROM sales").pluck().get()).toBe(1);
+  expect(db.prepare("SELECT COUNT(*) FROM tickets").pluck().get()).toBe(1);
+  expect(db.prepare("SELECT COUNT(*) FROM stock_movements WHERE supplyId='INS-01'").pluck().get()).toBe(1);
+  expect((await request("/sales","cashier",{ ...sale,table:2 })).data.error.code).toBe("IDEMPOTENCY_KEY_REUSED");
 });
 
 
@@ -221,19 +272,29 @@ test("approval checks the version and stock increases exactly once on physical r
   const saved = await propose();
   expect(saved.data.status).toBe("draft");
   const path = `/purchase-proposals/${saved.data.id}`;
+  const reopen = async () => {
+    const response = await request("/purchase-proposals","manager");
+    expect(response.status).toBe(200);
+    return savedProposal.array().parse(response.data).find(proposal => proposal.id === saved.data.id);
+  };
+  expect(await reopen()).toMatchObject({ status:"draft",input,result:saved.data.result,method:"form" });
+  expect((await request("/purchase-proposals","cashier")).status).toBe(403);
   const approve = (inputVersion:number) => request(path+"/approve","manager",{inputVersion});
   expect((await request("/quotes","manager",{...quote,price:"57"})).status).toBe(201);
   const stale = await approve(saved.data.result.inputVersion);
   expect(stale.data.error.code).toBe("STALE_INPUTS");
   expect(stale.data.error.details.result.total).toBe(110340000);
+  expect(await reopen()).toMatchObject({ status:"stale",input,result:stale.data.error.details.result,previousResult:saved.data.result });
   expect((await request(path+"/receive","manager",{idempotencyKey:"early",lines:[{supplyId:"INS-01",qtyReceived:1620}]})).status).toBe(409);
   const beef = () => request("/inventory/INS-01/ledger","manager");
   expect((await approve(stale.data.error.details.result.inputVersion)).data).toMatchObject({status:"approved",approvedBy:"manager"});
+  expect(await reopen()).toMatchObject({ status:"approved",input,result:stale.data.error.details.result });
   expect((await beef()).data.onHand).toBe(440);
   const delivery = {idempotencyKey:"delivery-1",lines:[{supplyId:"INS-01",qtyReceived:1600},{supplyId:"INS-11",qtyReceived:2500}]};
   const receipts = await Promise.all([request(path+"/receive","manager",delivery),request(path+"/receive","manager",delivery)]);
   expect(receipts.map(r=>r.status).sort()).toEqual([200,201]);
   expect((await request(path+"/receive","manager",{...delivery,idempotencyKey:"delivery-2"})).status).toBe(409);
+  expect(await reopen()).toMatchObject({ status:"received",input,result:stale.data.error.details.result });
   const {data} = await beef();
   expect(data).toMatchObject({onHand:2040,reconciled:true});
   expect(data.movements.filter((m: {kind:string})=>m.kind==="receipt")).toHaveLength(1);

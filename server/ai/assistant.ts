@@ -4,7 +4,7 @@ import { assistantRequest, line, mode, pricingTarget, purchaseRequest, type Batc
 import { formatBs } from "../../shared/money.js";
 import { products, supplies } from "../../shared/seed.js";
 import type { PurchaseResult } from "../../shared/contract.js";
-import type { Db } from "../db.js";
+import type { Store } from "../store.js";
 import { batchFromOrders, calculatePurchase, requirements } from "../purchase.js";
 import { pricingScenarios } from "../pricing.js";
 import { purchasePrompt } from "./prompts/purchase.js";
@@ -142,7 +142,7 @@ export function configuredProviders() {
   return (process.env.AI_PROVIDERS ?? (process.env.ANTHROPIC_API_KEY ? "claude" : "none")).split(",").map(name=>name.trim());
 }
 
-export function createAssistant(db: Db, override?: Provider) {
+export function createAssistant(db: Store, override?: Provider) {
   const conversations = new Map<string,Conversation>();
   const configured = configuredProviders();
   const providers = override ? [override] : configured.flatMap<Provider>(name => name === "claude" ? [claude] : name === "ollama" ? [ollama] : []);
@@ -164,9 +164,12 @@ export function createAssistant(db: Db, override?: Provider) {
     conversations.set(id,current);
     current.messages = [...current.messages.slice(-9),text];
     try {
-      const orders = db.prepare<[], { number:number; mode:string; at:string }>("SELECT number,mode,at FROM sales ORDER BY number DESC LIMIT 30").all().map(order => ({
-        ...order, lines:db.prepare("SELECT productId,qty FROM sale_lines WHERE saleNumber=? ORDER BY id").all(order.number),
-      }));
+      const orders = await db.transaction(async () => {
+        const recent = await db.prepare<[], { number:number; mode:string; at:string }>("SELECT number,mode,at FROM sales ORDER BY number DESC LIMIT 30").all();
+        return Promise.all(recent.map(async order => ({
+          ...order, lines:await db.prepare("SELECT productId,qty FROM sale_lines WHERE saleNumber=? ORDER BY id").all(order.number),
+        })));
+      })();
       const context = { messages:current.messages, confirmed:current.fields, pricingProducts:current.pricing, products:products.map(({id,name})=>({id,name})), orders,
         historicalOrderNumbers:[98,99,100], today:new Date().toLocaleDateString("sv-SE",{timeZone:"America/La_Paz"}) };
       let output:ToolCall | undefined;
@@ -176,15 +179,15 @@ export function createAssistant(db: Db, override?: Provider) {
         for (let attempt=0; attempt<2; attempt++) {
           start = performance.now();
           try { metrics = await provider(purchasePrompt,context); }
-          catch { log({call:null,provider:provider.name,model:provider === claude ? process.env.ANTHROPIC_MODEL ?? "claude-haiku-5-5" : process.env.OLLAMA_MODEL ?? "qwen2.5:7b-instruct",inputTokens:0,outputTokens:0},start,"provider_error"); break; }
+          catch { await log({call:null,provider:provider.name,model:provider === claude ? process.env.ANTHROPIC_MODEL ?? "claude-haiku-5-5" : process.env.OLLAMA_MODEL ?? "qwen2.5:7b-instruct",inputTokens:0,outputTokens:0},start,"provider_error"); break; }
           const parsed = call.safeParse(metrics.call);
           if (parsed.success) { output = parsed.data; break; }
-          log(metrics,start,"schema_failure");
+          await log(metrics,start,"schema_failure");
         }
         if (output) break;
       }
       if (!output) {
-        log(undefined,start,"fallback");
+        await log(undefined,start,"fallback");
         return reply("fallback",questions[current.language].fallback,{method:"form"});
       }
       current.language = output.input.locale;
@@ -192,12 +195,12 @@ export function createAssistant(db: Db, override?: Provider) {
       const askBatch = batchQuestion(current.language,orders.map(order => order.number).sort((a,b) => a-b));
       const provider = metrics!.provider;
       if (output.name === "out_of_scope") {
-        log(metrics,start,"out_of_scope");
+        await log(metrics,start,"out_of_scope");
         return reply("out_of_scope",words.scope,{provider});
       }
       if (output.name === "ask_clarification") {
         const safe = grounded(output.input.question,current.messages);
-        log(metrics,start,safe ? "clarification" : "grounding_fail");
+        await log(metrics,start,safe ? "clarification" : "grounding_fail");
         const field = output.input.missingFields[0];
         return reply("clarification",safe ? output.input.question : field === "batch" ? askBatch : words[field],{provider,missingFields:output.input.missingFields});
       }
@@ -205,56 +208,60 @@ export function createAssistant(db: Db, override?: Provider) {
         const { target,maxIncreaseBs } = output.input;
         const productIds = output.input.productIds.length ? output.input.productIds : current.pricing;
         if (!productIds.length || productIds.some(id => !products.some(p => p.id === id))) {
-          log(metrics,start,"clarification");
+          await log(metrics,start,"clarification");
           return reply("clarification",words.dishes,{provider,missingFields:["dishes"]});
         }
         current.pricing = productIds;
         if (target === null) {
-          const [keepBs,keepPct] = (["keepContributionBs","keepMarginPct"] as const).map(target => pricingScenarios(db,{productIds,target}));
-          log(metrics,start,"clarification");
+          const [keepBs,keepPct] = await db.transaction(async () => Promise.all(
+            (["keepContributionBs","keepMarginPct"] as const).map(target => pricingScenarios(db,{productIds,target})),
+          ))();
+          await log(metrics,start,"clarification");
           return reply("clarification",pricingQuestion(current.language,keepBs,keepPct),{provider,missingFields:["target"]});
         }
         if (target === "maxIncreaseBs" && maxIncreaseBs === null) {
-          log(metrics,start,"clarification");
+          await log(metrics,start,"clarification");
           return reply("clarification",words.increase,{provider,missingFields:["maxIncrease"]});
         }
-        const pricing = pricingScenarios(db,{productIds,target,maxIncreaseBs:maxIncreaseBs ?? undefined});
-        log(metrics,start,"intent");
+        const pricing = await pricingScenarios(db,{productIds,target,maxIncreaseBs:maxIncreaseBs ?? undefined});
+        await log(metrics,start,"intent");
         return reply("pricing",explainPricing(current.language,pricing),{provider,pricing});
       }
       const input = output.input;
       if (!input.keepRecipes || !input.keepPrices) {
-        log(metrics,start,"out_of_scope");
+        await log(metrics,start,"out_of_scope");
         return reply("out_of_scope",words.scope,{provider});
       }
       try {
         if (input.batch) {
-          const proposed = "items" in input.batch ? input.batch.items : batchFromOrders(db,input.batch.fromOrders);
+          const proposed = "items" in input.batch ? input.batch.items : await batchFromOrders(db,input.batch.fromOrders);
           requirements(proposed);
           current.fields = {...current.fields,batch:proposed,orderNumbers:"fromOrders" in input.batch ? input.batch.fromOrders : null};
         }
       } catch(error) {
         if (!(error instanceof z.ZodError)) throw error;
-        log(metrics,start,"clarification");
+        await log(metrics,start,"clarification");
         return reply("clarification",askBatch,{provider,missingFields:["batch"]});
       }
       const fields = current.fields = {
         ...current.fields,budgetBs:input.budgetBs ?? current.fields.budgetBs,endAboveMinimum:input.endAboveMinimum ?? current.fields.endAboveMinimum,
       };
       if (!fields.batch || fields.budgetBs === null) {
-        log(metrics,start,"clarification");
+        await log(metrics,start,"clarification");
         return reply("clarification",!fields.batch ? askBatch : words.budget,{provider,missingFields:[!fields.batch ? "batch" : "budget"]});
       }
       if (fields.endAboveMinimum === null) {
-        const costs = [false,true].map(endAboveMinimum => calculatePurchase(db,{batch:fields.batch!,budgetBs:fields.budgetBs,endAboveMinimum}).total);
+        const costs = await db.transaction(async () => Promise.all([false,true].map(async endAboveMinimum =>
+          (await calculatePurchase(db,{batch:fields.batch!,budgetBs:fields.budgetBs,endAboveMinimum})).total,
+        )))();
         const display = (cost:number|null) => cost === null ? "—" : formatBs(cost) + " Bs";
         const text = current.language === "es" ? `Puede quedar bajo el mínimo: ${display(costs[0])}. Mantener el mínimo: ${display(costs[1])}.` :
           `May finish below minimum: ${display(costs[0])}. Must keep minimum: ${display(costs[1])}.`;
-        log(metrics,start,"clarification");
+        await log(metrics,start,"clarification");
         return reply("clarification",text + " " + words.minimum,{provider,missingFields:["minimum"]});
       }
-      const result = calculatePurchase(db,{batch:fields.batch,budgetBs:fields.budgetBs,endAboveMinimum:fields.endAboveMinimum});
-      log(metrics,start,"intent");
+      const result = await calculatePurchase(db,{batch:fields.batch,budgetBs:fields.budgetBs,endAboveMinimum:fields.endAboveMinimum});
+      await log(metrics,start,"intent");
       return reply("result",explainResult(current.language,result,fields.orderNumbers),{method:"assistant",result,provider});
     } finally { current.working = false; }
   };
