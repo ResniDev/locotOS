@@ -7,6 +7,8 @@ import { SupplierOrders } from "./SupplierOrders.js";
 import { LanJoin } from "./LanJoin.js";
 import { LanguageProvider, useI18n } from "./src/i18n/index.js";
 import { cashierMessages } from "./src/i18n/cashier.js";
+import wordmark from "./assets/locotos-wordmark.png";
+import brandMark from "./assets/locotos-mark.png";
 import "./style.css";
 
 const roles: Record<Role, string> = { cashier: "Caja", kitchen: "Cocina", bar: "Bar", manager: "Gerencia" };
@@ -105,7 +107,8 @@ function Cashier() {
   const [shortages,setShortages] = useState<Shortage[]>([]);
   const [busy,setBusy] = useState(false);
   const inFlight = useRef(false);
-  const lines = (data?.products ?? []).filter(p => qty[p.id] > 0).map(p => ({ productId: p.id, qty: qty[p.id] }));
+  const selected = (data?.products ?? []).filter(p => qty[p.id] > 0);
+  const lines = selected.map(p => ({ productId: p.id, qty: qty[p.id] }));
   const exceedsAvailability = data?.products.some(p => (qty[p.id] ?? 0) > p.availability[mode].portions);
   const total = (data?.products ?? []).reduce((sum,p) => sum + (qty[p.id] ?? 0) * p.price,0);
   const containers = mode === "takeaway" ? (data?.products ?? []).filter(p => p.station === "kitchen").reduce((sum,p) => sum + (qty[p.id] ?? 0),0) : 0;
@@ -173,50 +176,69 @@ function Cashier() {
     setPending(payload);
     void send(payload,false);
   }
-  return <section><h1>{copy.heading}</h1>{stale && <p role="status">{copy.offline}</p>}{error && <p role="alert">{copy.menuError}</p>}
-    <form onSubmit={submit}>
+  const updateQty = (id:string, amount:number) => setQty(previous => ({ ...previous,[id]:amount }));
+  return <section className="cashier-workspace"><div className="page-heading">
+    <h1>{copy.heading}</h1><a className="cart-jump" href="#order-summary">{copy.cart} ↓</a>
+    </div>{stale && <p className="notice" role="status">{copy.offline}</p>}{error && <p className="notice" role="alert">{copy.menuError}</p>}
+    <form className="cashier-layout" onSubmit={submit}>
+      <div className="panel menu-panel">
       <fieldset disabled={busy || !!pending}><legend>{copy.service}</legend><div className="fields">
         <label>{copy.mode}<select value={mode} onChange={e => setMode(e.target.value as typeof mode)}><option value="table">{copy.dineIn}</option><option value="takeaway">{takeaway}</option></select></label>
         {mode === "table" && <label>{copy.table}<input type="number" min="1" max="20" required value={table} onChange={e => setTable(e.target.valueAsNumber)}/></label>}
       </div>
-      {data && <p>{copy.availability}</p>}
-      <ul className="rows">{data?.products.map(p => {
+      <h2>{copy.menu}</h2>
+      {data && <p className="muted">{copy.availability}</p>}
+      <ul className="rows menu-list">{data?.products.map(p => {
         const { portions, limitingSupplyId, onHand } = p.availability[mode];
         const supply = supplyById(limitingSupplyId);
-        const tooMany = (qty[p.id] ?? 0) > portions;
+        const amount = qty[p.id] ?? 0;
+        const name = productName(p.id,p.name);
+        const tooMany = amount > portions;
         const warningId = `portion-warning-${p.id}`;
         const hasShortage = qty[p.id] > 0 && (p.recipe.some(line => short.has(line.supplyId))
           || (mode === "takeaway" && p.station === "kitchen" && short.has(packagingId)));
         return <li key={p.id} className={hasShortage ? "warning" : undefined}>
-          <label className="product"><span>{productName(p.id,p.name)}<small>{money(p.price)}{qty[p.id] > 0 && ` · ${copy.subtotal(money(qty[p.id] * p.price))}`}</small>
-            <small><span className={portions === 0 ? "stock-sold-out" : portions <= 5 ? "stock-low" : undefined}>
+          <div className="product"><div><strong>{name}</strong><small className="product-price">{money(p.price)}</small>
+            <small className="stock-info"><span className={`stock-pill ${portions === 0 ? "stock-sold-out" : portions <= 5 ? "stock-low" : ""}`}>
               {portions === 0 ? copy.soldOut : copy.remaining(quantity(portions))}
-            </span> · {copy.limit(supplyName(supply.id,supply.name.toLowerCase()), `${quantity(onHand)} ${copy.units[supply.unit]}`)}</small></span>
-            <input type="number" min="0" max="500" value={qty[p.id] ?? ""} placeholder="0"
-              disabled={portions === 0 && !qty[p.id]} aria-invalid={tooMany || undefined}
+            </span><span>{copy.limit(supplyName(supply.id,supply.name.toLowerCase()), `${quantity(onHand)} ${copy.units[supply.unit]}`)}</span></small></div>
+            <div className="stepper">
+            <button type="button" aria-label={copy.removeOne(name)} disabled={amount <= 0} onClick={() => updateQty(p.id,Math.max(0,amount - 1))}>−</button>
+            <input type="number" inputMode="numeric" min="0" max="500" step="1" value={qty[p.id] ?? ""} placeholder="0"
+              aria-label={copy.itemQuantity(name)} disabled={portions === 0 && !amount} aria-invalid={tooMany || undefined}
               aria-describedby={tooMany ? warningId : undefined}
-              onChange={e => setQty({ ...qty,[p.id]: Number(e.target.value) })}/>
-          </label>
+              onChange={e => updateQty(p.id,Number(e.target.value))}/>
+            <button type="button" aria-label={copy.addOne(name)} disabled={amount >= Math.min(portions,500)} onClick={() => updateQty(p.id,amount + 1)}>+</button>
+          </div></div>
           {tooMany && <small id={warningId} role="alert">{copy.tooMany(quantity(qty[p.id]),quantity(portions))}</small>}
         </li>;
-      })}</ul></fieldset>
-      {containers > 0 && <p>{copy.containers(quantity(containers))}</p>}
-      {pending ? <p role="status">{copy.pending(quantity(pending.lines.reduce((sum,line) => sum + line.qty,0)))}</p> : <p><strong>{copy.total(money(total))}</strong></p>}
+      })}</ul></fieldset></div>
+      <aside className="panel cart-panel" id="order-summary" tabIndex={-1}>
+      <h2>{copy.cart}</h2>
+      {selected.length ? <ul className="rows cart-lines">{selected.map(p => <li key={p.id}>
+        <span>{quantity(qty[p.id])} × {productName(p.id,p.name)}</span><strong>{money(qty[p.id] * p.price)}</strong>
+      </li>)}</ul> : <p className="muted">{copy.emptyCart}</p>}
+      {containers > 0 && <p className="muted">{copy.containers(quantity(containers))}</p>}
+      {pending && <p role="status">{copy.pending(quantity(pending.lines.reduce((sum,line) => sum + line.qty,0)))}</p>}
+      <p className="cart-total"><strong>{copy.total(money(total))}</strong></p>
       {shortages.length > 0 && <ul role="alert">{shortages.map(line => {
         const supply = supplyById(line.supplyId);
         const unit = copy.units[supply.unit];
         return <li key={line.supplyId}>{copy.shortage(supplyName(supply.id,supply.name.toLowerCase()),`${quantity(line.needed)} ${unit}`,`${quantity(line.available)} ${unit}`)}</li>;
       })}</ul>}
-      <button disabled={busy || !!pending || !lines.length || exceedsAvailability}>{pending ? copy.confirming : copy.confirm}</button>
-    </form>{result && <p role="status">{typeof result === "string" ? copy[result] : copy.confirmed(String(result.number),money(result.total))}</p>}
+      <button className="primary-wide" disabled={busy || !!pending || !lines.length || exceedsAvailability}>{pending ? copy.confirming : copy.confirm}</button>
+      {result && <p className={`notice ${typeof result === "string" ? "" : "notice-success"}`} role="status">{typeof result === "string" ? copy[result] : copy.confirmed(String(result.number),money(result.total))}</p>}
+      </aside>
+    </form>
+    <section className="panel accepted-panel">
     <h2>{copy.accepted}</h2>
     {orders.error && <p role="alert">{copy.ordersError}</p>}
     {orders.data?.every(order => order.status === "delivered") && <p>{empty}</p>}
-    <ul className="rows">{orders.data?.filter(order => order.status !== "delivered").map(order => <li key={order.number}>
+    <ul className="rows accepted-orders">{orders.data?.filter(order => order.status !== "delivered").map(order => <li key={order.number}>
       <span>{messages.station.order(String(order.number))} · {order.table ? tableLabel(quantity(order.table)) : takeaway} · {copy.status[order.status]}
         <small>{order.tickets.map(t => `${messages.shell.roles[t.station]}: ${messages.station.status[t.status]}`).join(" · ")}</small></span>
       {order.status === "ready" && <button disabled={busy} onClick={() => void api(`/sales/${order.number}/deliver`,{}).then(orders.refresh,() => setResult("deliveryError"))}>{copy.deliver}</button>}
-    </li>)}</ul></section>;
+    </li>)}</ul></section></section>;
 }
 
 type Ticket = { id:number; saleNumber:number; status:TicketStatus; mode:"table"|"takeaway"; table:number|null; pendingAt:string; lines:{ qty:number; name:string }[] };
@@ -254,24 +276,25 @@ function Station({ station }: { station:"kitchen"|"bar" }) {
     const minutes = Math.max(0,Math.floor((now - Date.parse(ticket.pendingAt)) / 60_000));
     const number = String(ticket.saleNumber);
     const action = status === "pending" ? copy.start : copy.markReady;
-    return <article key={ticket.id}><header><h2>{copy.order(number)}</h2><span>{copy.status[status]}</span></header>
+    return <article className="ticket" key={ticket.id}><header><h3>{copy.order(number)}</h3><span className={`ticket-status ${status}`}>{copy.status[status]}</span></header>
     <p>{ticket.mode === "table" && ticket.table !== null ? copy.table(quantity(ticket.table)) : copy.takeaway} · {copy.elapsed(quantity(minutes))}</p>
     <ul>{ticket.lines.map((line,i) => {
       const id = products.find(product => product.name === line.name)?.id;
       return <li key={i}>{quantity(line.qty)} × {id ? productName(id,line.name) : line.name}</li>;
     })}</ul>
-    {status !== "ready" && <button style={{ minHeight:"3.5rem", width:"100%", fontSize:"1.1rem" }} aria-label={copy.actionForOrder(action,number)} disabled={stale || busy !== undefined} onClick={() => void move(ticket.id,status,nextStatus[status],true)}>
+    {status !== "ready" && <button className="primary-wide" aria-label={copy.actionForOrder(action,number)} disabled={stale || busy !== undefined} onClick={() => void move(ticket.id,status,nextStatus[status],true)}>
       {action}</button>}
     {undo?.id === ticket.id && <button className="secondary" aria-label={copy.undoOrder(number)} disabled={stale || busy !== undefined} onClick={() => void move(ticket.id,undo.to,undo.from,false)}>{copy.undo}</button>}
   </article>;
   };
   const ready = data?.filter(ticket => ticket.status === "ready") ?? [];
-  return <section><h1>{copy.heading[station]}</h1>
+  const active = data?.filter(ticket => ticket.status !== "ready") ?? [];
+  return <section className="station-workspace"><h1>{copy.heading[station]}</h1>
     {stale && <p role="status">{copy.offline}</p>}
     {(failure || error) && <p role="alert">{failure ? copy[failure] : copy.loadError}</p>}
-    {data?.length === 0 && <p>{copy.empty}</p>}
-    <div className="tickets">{data?.filter(ticket => ticket.status !== "ready").map(card)}</div>
-    {ready.length > 0 && <><h2>{copy.readyHeading}</h2><div className="tickets">{ready.map(card)}</div></>}
+    {data?.length === 0 && <p className="panel empty-state">{copy.empty}</p>}
+    {active.length > 0 && <section className="ticket-lane"><h2>{copy.activeHeading} <span>{quantity(active.length)}</span></h2><div className="tickets">{active.map(card)}</div></section>}
+    {ready.length > 0 && <section className="ticket-lane"><h2>{copy.readyHeading} <span>{quantity(ready.length)}</span></h2><div className="tickets">{ready.map(card)}</div></section>}
   </section>;
 }
 
@@ -667,21 +690,22 @@ function ConnectionLabel({ status }: { status?:Connectivity }) {
 }
 
 function Manager() {
+  const { messages:{ shell },money,quantity } = useI18n();
   const { data,error,stale,refresh } = useResource<Summary>("/manager/summary");
   const connectivity = useResource<Connectivity>("/connectivity");
   if (!data) return <p role="status">{error || "Cargando gerencia…"}</p>;
   const purchase = <Purchase inventory={data.inventory} sales={data.sales} onModelCall={() => void connectivity.refresh()}/>;
-  if (location.pathname === "/manager/purchase") return <>
-    <h1>Compras</h1><a href="/manager">Volver a gerencia</a><ConnectionLabel status={connectivity.data}/>
+  if (location.pathname === "/manager/purchase") return <div className="manager-workspace">
+    <div className="page-heading"><h1>{shell.purchases}</h1><a className="button-link" href="/manager">{shell.backToManager}</a></div><ConnectionLabel status={connectivity.data}/>
     {stale && <p role="status">Sin conexión. Los datos pueden estar desactualizados.</p>}
     {purchase}
-  </>;
+  </div>;
   const percent = (price:number,cost:number) => (Math.round((price-cost) * 1000 / price) / 10).toFixed(1) + "%";
-  return <><h1>Gerencia</h1><ConnectionLabel status={connectivity.data}/><nav className="jump"><a href="#sales">Ventas</a><a href="#inventory">Inventario</a><a href="#quotes">Cotizaciones</a><a href="#margins">Márgenes</a><a href="#purchases">Compras</a><a href="#lan-joins">Conectar dispositivos</a></nav>
+  return <div className="manager-workspace"><div className="page-heading"><h1>{shell.roles.manager}</h1><a className="button-link" href="/manager/purchase">{shell.openPurchases}</a></div><ConnectionLabel status={connectivity.data}/><nav className="jump"><a href="#sales">Ventas</a><a href="#inventory">Inventario</a><a href="#quotes">Cotizaciones</a><a href="#margins">Márgenes</a><a href="#purchases">{shell.purchases}</a><a href="#lan-joins">Conectar dispositivos</a></nav>
     {stale && <p role="status">Sin conexión. Los datos pueden estar desactualizados.</p>}
     <section id="sales"><h2>Ventas del servicio</h2><dl className="sales">
-      <div><dt>Ingresos</dt><dd>{bs(data.live.revenue)}</dd></div><div><dt>Pedidos</dt><dd>{data.live.orderCount}</dd></div>
-      <div><dt>Contribución registrada</dt><dd>{bs(data.live.contribution)}</dd></div>
+      <div><dt>Ingresos</dt><dd>{money(data.live.revenue)}</dd></div><div><dt>Pedidos</dt><dd>{quantity(data.live.orderCount)}</dd></div>
+      <div><dt>Contribución registrada</dt><dd>{money(data.live.contribution)}</dd></div>
     </dl><ul>{data.sales.map(s => <li key={s.number} id={`sale-${s.number}`}>Pedido {s.number} · {bs(s.total)}</li>)}</ul>
     <ul aria-label="Porciones vendidas">{data.productsSold.map(p => <li key={p.productId}>{p.qty} × {data.margins.find(m => m.id === p.productId)?.name}</li>)}</ul>
     <details><summary>Pedidos anteriores al inventario inicial</summary><p>Registros históricos; no se descuentan del inventario inicial.</p><ul>{data.historicalOrders.map(o => <li key={o.id}>{o.id} · Entregado</li>)}</ul></details></section>
@@ -695,7 +719,7 @@ function Manager() {
       <p>Contribución del lote a costo anterior {bs(data.live.revenue-data.previousBatchCost)} · A costo actual {bs(data.live.revenue-data.batchCost)} · Envases {bs(data.packagingCost)}</p>
       <PricingPanel/></section>
     {purchase}
-    <LanJoin roles={roles}/></>;
+    <LanJoin roles={shell.roles}/></div>;
 }
 
 function Ledger() {
@@ -704,7 +728,7 @@ function Ledger() {
   const history = useResource<Summary>("/manager/summary");
   const [kind,setKind] = useState("");
   if (!data) return <p role="status">{error || "Cargando movimientos…"}</p>;
-  return <section><a href="/manager#inventory">Volver a inventario</a><h1>{data.supply.name}</h1>
+  return <section className="panel ledger"><a href="/manager#inventory">Volver a inventario</a><h1>{data.supply.name}</h1>
     <p>{data.onHand} {data.supply.unit} disponibles · {data.reconciled ? "✓ Conciliado" : "⚠ Revisar balance"}</p>
     <p>Inventario inicial + movimientos = disponible: {data.opening} {data.supply.unit} {data.movements.reduce((sum,m) => sum + m.delta,0) < 0 ? "−" : "+"} {Math.abs(data.movements.reduce((sum,m) => sum + m.delta,0))} {data.supply.unit} = {data.onHand} {data.supply.unit}</p>
     <label>Movimientos<select value={kind} onChange={e => setKind(e.target.value)}><option value="">Todos</option><option value="sale">Ventas</option><option value="receipt">Recepciones</option><option value="waste">Mermas</option><option value="adjustment">Ajustes</option></select></label>
@@ -739,27 +763,68 @@ function Evidence() {
   </section>;
 }
 
+function Home() {
+  const { messages:{ shell } } = useI18n();
+  return <>
+    <section className="welcome">
+      <div className="welcome-copy">
+        <p>{shell.workspace}</p>
+        <h1>{shell.restaurant}</h1>
+        <p>{shell.chooseStation}</p>
+      </div>
+      <div className="welcome-art" aria-hidden="true"><img src={brandMark} alt=""/></div>
+    </section>
+    <section className="station-picker" aria-labelledby="stations-heading">
+      <h2 id="stations-heading">{shell.stations}</h2>
+      <div className="station-links">
+        {(Object.keys(shell.roles) as Role[]).map(role => <a className="station-link" href={`/${role}`} key={role}>
+          <span className="station-link-title">{shell.roles[role]}</span>
+          <span className="station-link-arrow" aria-hidden="true">→</span>
+          <span className="station-link-description">{shell.stationActions[role]}</span>
+        </a>)}
+      </div>
+    </section>
+    <footer className="home-footer"><a href="/evidence">{shell.evidence}</a></footer>
+  </>;
+}
+
 function App() {
   const { language, setLanguage, messages: { shell } } = useI18n();
-  const [session,setSession] = useState<Role>();
+  const [session,setSession] = useState<Role | null>();
   const [pin,setPin] = useState("");
   const [signInFailed,setSignInFailed] = useState(false);
-  useEffect(() => { api<{ role:Role }>("/session").then(s => setSession(s.role)).catch(() => {}); },[]);
-  return <><header className="top">
-    <a className="brand" href="/">locotOS</a>
+  const [signingIn,setSigningIn] = useState(false);
+  useEffect(() => {
+    if (!activeRole) return;
+    const request = new AbortController();
+    api<{ role:Role }>("/session",undefined,request.signal)
+      .then(s => setSession(s.role))
+      .catch(() => { if (!request.signal.aborted) setSession(null); });
+    return () => request.abort();
+  },[]);
+  return <><a className="skip-link" href="#main">{shell.skipToContent}</a><header className="top"><div className="top-inner">
+    <a className="brand" href="/"><img src={wordmark} alt="locotOS" width="150" height="50"/></a>
     <nav aria-label={shell.stations}>{Object.entries(shell.roles).map(([route,label]) => <a key={route} href={"/"+route} aria-current={route === activeRole ? "page" : undefined}>{label}</a>)}</nav>
     <select aria-label={shell.language} value={language} onChange={event => setLanguage(event.target.value === "en" ? "en" : "es")}>
       <option value="es" lang="es">{shell.spanish}</option>
       <option value="en" lang="en">{shell.english}</option>
     </select>
-  </header>
-    <main>{location.pathname === "/evidence" ? <Evidence/> : !activeRole ? <section><h1>{shell.restaurant}</h1><p>{shell.chooseStation}</p></section>
-      : session !== activeRole ? <section className="signin"><h1>{shell.roles[activeRole]}</h1><form onSubmit={async e => {
+  </div></header>
+    <main id="main" tabIndex={-1}>{location.pathname === "/evidence" ? <Evidence/> : !activeRole ? <Home/>
+      : session === undefined ? <p className="panel signin" role="status">{shell.checkingSession}</p>
+      : session !== activeRole ? <section className="panel signin">
+      <h1>{shell.roles[activeRole]}</h1><p className="muted">{shell.stationActions[activeRole]}</p>
+      <form onSubmit={async e => {
         e.preventDefault();
-        try { await api("/session",{ role:activeRole,pin }); setSession(activeRole); setSignInFailed(false); }
+        if (signingIn) return;
+        setSigningIn(true);
+        setSignInFailed(false);
+        try { await api("/session",{ role:activeRole,pin },AbortSignal.timeout(10_000)); setSession(activeRole); setPin(""); }
         catch { setSignInFailed(true); }
-      }}><label>{shell.demonstrationPin}<input autoComplete="current-password" type="password" inputMode="numeric" pattern="[0-9]{4}" required value={pin} onChange={e => setPin(e.target.value)}/></label>
-      <button>{shell.signIn}</button></form>{signInFailed && <p role="alert">{shell.signInError}</p>}</section>
+        finally { setSigningIn(false); }
+      }}><label>{shell.demonstrationPin}<input autoComplete="current-password" type="password" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} required value={pin} disabled={signingIn} onChange={e => setPin(e.target.value)}/></label>
+      <button className="primary-wide" disabled={signingIn}>{signingIn ? shell.signingIn : shell.signIn}</button></form>{signInFailed && <p role="alert">{shell.signInError}</p>}
+      <a href="/">{shell.changeStation}</a></section>
       : activeRole === "cashier" ? <Cashier/> : activeRole === "manager" ? location.pathname.includes("/inventory/") ? <Ledger/> : <Manager/> : <Station station={activeRole}/>}</main></>;
 }
 createRoot(document.getElementById("root")!).render(<LanguageProvider><App/></LanguageProvider>);
