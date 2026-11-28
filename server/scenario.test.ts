@@ -96,13 +96,30 @@ test("official quote, sales, ledgers, and purchases agree through the HTTP API",
   const repeated = await request("/sales","cashier",sales[0]);
   expect(repeated).toMatchObject({ status:200,data:{number:numbers[0]} });
   const ticket = accepted[0].data.tickets.find((t: { station:string }) => t.station==="kitchen");
-  expect((await request(`/tickets/${ticket.id}/transition`,"bar",{ status:"in_preparation" })).status).toBe(403);
-  expect((await request(`/tickets/${ticket.id}/transition`,"kitchen",{ status:"in_preparation" })).status).toBe(200);
-  expect((await request(`/tickets/${ticket.id}/transition`,"kitchen",{ status:"ready" })).status).toBe(200);
+  const drinks = accepted[0].data.tickets.find((t: { station:string }) => t.station==="bar");
+  const move = (role:Role, id:number, expectedStatus:string, to:string) => request(`/tickets/${id}/transition`,role,{ to,expectedStatus });
+  expect((await move("bar",ticket.id,"pending","in_preparation")).status).toBe(403);
+  expect((await move("kitchen",ticket.id,"pending","ready")).status).toBe(409);
+  expect((await move("kitchen",ticket.id,"pending","in_preparation")).status).toBe(200);
+  expect((await move("kitchen",ticket.id,"pending","in_preparation")).status).toBe(200);
+  expect((await move("kitchen",ticket.id,"in_preparation","ready")).status).toBe(200);
+  expect((await move("kitchen",ticket.id,"ready","in_preparation")).status).toBe(200);
+  expect(db.prepare("SELECT readyAt FROM tickets WHERE id=?").pluck().get(ticket.id)).toBeNull();
+  expect((await move("kitchen",ticket.id,"in_preparation","ready")).status).toBe(200);
+  const deliver = () => request(`/sales/${numbers[0]}/deliver`,"cashier",{});
+  expect((await deliver()).data.error.code).toBe("INVALID_TRANSITION");
+  await move("bar",drinks.id,"pending","in_preparation");
+  await move("bar",drinks.id,"in_preparation","ready");
+  expect((await request("/sales/by-key/"+sales[0].idempotencyKey,"cashier")).data.status).toBe("ready");
+  expect((await deliver()).data.status).toBe("delivered");
+  expect((await request("/tickets?station=kitchen","kitchen")).data.map((t: { id:number }) => t.id)).not.toContain(ticket.id);
+  expect((await move("kitchen",ticket.id,"ready","in_preparation")).status).toBe(409);
   expect(db.prepare("SELECT COUNT(*) FROM stock_movements").pluck().get()).toBe(movements);
   expect((await request("/quotes","manager",{ ...quote,price:"58" })).status).toBe(201);
   expect(db.prepare("SELECT COUNT(*) FROM stock_movements").pluck().get()).toBe(movements);
   expect((await request("/manager/summary","manager")).data.live.contribution).toBe(expected.contribution);
+  db.prepare("INSERT INTO stock_movements (supplyId,delta,kind,refType,refId,actorRole,at) VALUES ('INS-01',-140,'sale','sale',?,'cashier',?)").run(String(numbers[0]),new Date().toISOString());
+  expect((await request("/inventory/INS-01/ledger","manager")).data.reconciled).toBe(false);
   const restarted = openDatabase(join(folder,"demo.sqlite"));
   expect(restarted.prepare("SELECT COUNT(*) FROM sales").pluck().get()).toBe(3);
   restarted.close();
@@ -120,6 +137,7 @@ test("two cashiers compete for the last stock and a shortage rolls back", async 
   expect(short.data.error.details.length).toBeGreaterThan(1);
   expect(db.prepare("SELECT COUNT(*) FROM stock_movements").pluck().get()).toBe(before);
   expect((await request("/sales","cashier",{ ...filling,table:2 })).data.error.code).toBe("IDEMPOTENCY_KEY_REUSED");
+  expect((await request("/sales","cashier",{ ...filling,idempotencyKey:"table-21",table:21 })).status).toBe(422);
 });
 
 
@@ -133,9 +151,11 @@ test("assistant shares the calculator and carries confirmed fields into fallback
   expect(official.data.kind).toBe("result");
   const form = await request("/purchase-plans/calculate","manager",{ orderNumbers:[101,102,103],budgetBs:"80",endAboveMinimum:false });
   expect(official.data.result).toEqual(form.data);
+  expect(official.data.message).toBe("Para repetir los pedidos 101, 102 y 103 faltan 1620 g de Carne de res y 2500 g de Naranja fresca: 108.72 Bs. Con 80.00 Bs faltan 28.72 Bs. ¿Puedes aumentar el presupuesto o reducir el lote?");
   model = () => ({name:"submit_purchase_intent",input:{...base,batch:null,budgetBs:"110",endAboveMinimum:null}});
   const followUp = await ask("¿Y con 110?",official.data.conversationId);
   expect(followUp.data.result).toMatchObject({feasible:true,remaining:1280000});
+  expect(followUp.data.message).toContain("Con 110.00 Bs quedan 1.28 Bs.");
   model = undefined;
   const fallback = await ask("Otra vez",official.data.conversationId);
   expect(fallback.data).toMatchObject({kind:"fallback",fields:{ orderNumbers:[101,102,103],budgetBs:"110",endAboveMinimum:false }});
@@ -146,6 +166,9 @@ test("assistant shares the calculator and carries confirmed fields into fallback
   expect(policy.data.message).toContain("214.44");
   model = () => ({name:"submit_purchase_intent",input:{...base,budgetBs:null}});
   expect((await ask("Repite los pedidos")).data.message).toBe("¿Cuál es tu presupuesto en Bs?");
+  model = () => ({name:"submit_purchase_intent",input:{...base,batch:{fromOrders:[98,99,100]}}});
+  expect((await ask("Repite los pedidos de ayer")).data).toMatchObject({kind:"clarification",missingFields:["batch"],
+    message:"¿Qué pedidos o productos quieres repetir? Pedidos de hoy: 101, 102 y 103. Los pedidos 98, 99 y 100 son anteriores al inventario inicial."});
   model = () => ({name:"ask_clarification",input:{locale:"en",question:"Do you have 12345 Bs?",missingFields:["budget"]}});
   expect((await ask("Repeat lunch")).data.message).toBe("What is your budget in Bs?");
   expect(grounded("Do you have 80 Bs?",["I have 80 Bs"])).toBe(true);
@@ -161,23 +184,30 @@ test("approval checks the version and stock increases exactly once on physical r
   const input = {orderNumbers:[101,102,103],budgetBs:"120",endAboveMinimum:false};
   async function propose() {
     const {data} = await request("/purchase-plans/calculate","manager",input);
-    return request("/purchase-proposals","manager",{input,inputVersion:data.inputVersion});
+    return request("/purchase-proposals","manager",{input,inputVersion:data.inputVersion,method:"form"});
   }
-  const stale = await propose();
-  expect(stale.status).toBe(201);
+  const saved = await propose();
+  expect(saved.data.status).toBe("draft");
+  const path = `/purchase-proposals/${saved.data.id}`;
+  const approve = (inputVersion:number) => request(path+"/approve","manager",{inputVersion});
   expect((await request("/quotes","manager",{...quote,price:"57"})).status).toBe(201);
-  expect((await request(`/purchase-proposals/${stale.data.id}/approve`,"manager",{})).data.error.code).toBe("STALE_INPUTS");
-  const fresh = await propose();
-  const path = `/purchase-proposals/${fresh.data.id}`;
-  expect((await request(path+"/receive","manager",{})).status).toBe(409);
-  expect((await request(path+"/approve","manager",{})).status).toBe(200);
+  const stale = await approve(saved.data.result.inputVersion);
+  expect(stale.data.error.code).toBe("STALE_INPUTS");
+  expect(stale.data.error.details.result.total).toBe(110340000);
+  expect((await request(path+"/receive","manager",{idempotencyKey:"early",lines:[{supplyId:"INS-01",qtyReceived:1620}]})).status).toBe(409);
   const beef = () => request("/inventory/INS-01/ledger","manager");
+  expect((await approve(stale.data.error.details.result.inputVersion)).data).toMatchObject({status:"approved",approvedBy:"manager"});
   expect((await beef()).data.onHand).toBe(440);
-  const receipts = await Promise.all([request(path+"/receive","manager",{}),request(path+"/receive","manager",{})]);
+  const delivery = {idempotencyKey:"delivery-1",lines:[{supplyId:"INS-01",qtyReceived:1600},{supplyId:"INS-11",qtyReceived:2500}]};
+  const receipts = await Promise.all([request(path+"/receive","manager",delivery),request(path+"/receive","manager",delivery)]);
   expect(receipts.map(r=>r.status).sort()).toEqual([200,201]);
+  expect((await request(path+"/receive","manager",{...delivery,idempotencyKey:"delivery-2"})).status).toBe(409);
   const {data} = await beef();
-  expect(data.onHand).toBe(2060);
+  expect(data).toMatchObject({onHand:2040,reconciled:true});
   expect(data.movements.filter((m: {kind:string})=>m.kind==="receipt")).toHaveLength(1);
+  const unrelated = await propose();
+  await request("/sales","cashier",{mode:"table",table:5,idempotencyKey:"soda",lines:[{productId:"PROD-05",qty:1}]});
+  expect((await request(`/purchase-proposals/${unrelated.data.id}/approve`,"manager",{inputVersion:unrelated.data.result.inputVersion})).status).toBe(200);
 });
 
 test("quote capture resolves aliases, flags suspect prices, and never applies drafts", async () => {

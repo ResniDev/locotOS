@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { assistantRequest, line, mode, purchaseRequest, type Batch } from "../../shared/contract.js";
 import { formatBs } from "../../shared/money.js";
-import { products } from "../../shared/seed.js";
+import { products, supplies } from "../../shared/seed.js";
+import type { PurchaseResult } from "../../shared/contract.js";
 import type { Db } from "../db.js";
 import { batchFromOrders, calculatePurchase, requirements } from "../purchase.js";
 import { purchasePrompt } from "./prompts/purchase.js";
@@ -81,9 +82,34 @@ export function grounded(question: string, messages: string[]) {
 type Fields = { batch: Batch | null; budgetBs:string | null; endAboveMinimum:boolean | null; orderNumbers:number[] | null };
 type Conversation = { owner:string; fields:Fields; messages:string[]; language:"es"|"en"; working:boolean };
 const questions = {
-  es: { batch:"¿Qué pedidos o productos quieres repetir?", budget:"¿Cuál es tu presupuesto en Bs?", minimum:"¿El inventario puede quedar por debajo del mínimo?", fallback:"El asistente no está disponible. Continúa con el formulario.", scope:"Puedes revisar y aprobar la compra en el formulario." },
-  en: { batch:"Which orders or products should I repeat?", budget:"What is your budget in Bs?", minimum:"Can stock finish below its minimum?", fallback:"The assistant is unavailable. Continue with the form.", scope:"You can review and approve a purchase in the form." },
+  es: { budget:"¿Cuál es tu presupuesto en Bs?", minimum:"¿El inventario puede quedar por debajo del mínimo?", fallback:"El asistente no está disponible. Continúa con el formulario.", scope:"Puedes revisar y aprobar la compra en el formulario." },
+  en: { budget:"What is your budget in Bs?", minimum:"Can stock finish below its minimum?", fallback:"The assistant is unavailable. Continue with the form.", scope:"You can review and approve a purchase in the form." },
 };
+
+const list = (items:(string|number)[], and:string) => items.length < 2 ? items.join("") : `${items.slice(0,-1).join(", ")} ${and} ${items.at(-1)}`;
+
+export function batchQuestion(language:"es"|"en", liveOrders:number[]) {
+  const today = liveOrders.length ? list(liveOrders,language === "es" ? "y" : "and") : "—";
+  return language === "es"
+    ? `¿Qué pedidos o productos quieres repetir? Pedidos de hoy: ${today}. Los pedidos 98, 99 y 100 son anteriores al inventario inicial.`
+    : `Which orders or products should I repeat? Today's orders: ${today}. Orders 98, 99, and 100 predate the opening inventory.`;
+}
+
+export function explainResult(language:"es"|"en", result:PurchaseResult, orderNumbers:number[] | null) {
+  const es = language === "es";
+  const buy = result.requirements.filter(line => line.toBuy).map(line => {
+    const supply = supplies.find(s => s.id === line.supplyId)!;
+    return `${line.toBuy} ${supply.unit} ${es ? "de" : "of"} ${supply.name}`;
+  });
+  const what = orderNumbers ? (es ? `repetir los pedidos ${list(orderNumbers,"y")}` : `repeat orders ${list(orderNumbers,"and")}`) : (es ? "este lote" : "this batch");
+  if (result.total === null) return es ? `Falta una cotización para ${what}. Registra el precio antes de calcular.` : `A quote is missing for ${what}. Record the price before calculating.`;
+  if (!buy.length) return es ? `El inventario ya cubre ${what}.` : `Current stock already covers ${what}.`;
+  const cost = es ? `Para ${what} faltan ${list(buy,"y")}: ${formatBs(result.total)} Bs.` : `To ${what} you need ${list(buy,"and")}: ${formatBs(result.total)} Bs.`;
+  if (result.budget === null) return cost;
+  if (result.shortfall !== null) return cost + (es ? ` Con ${formatBs(result.budget)} Bs faltan ${formatBs(result.shortfall)} Bs. ¿Puedes aumentar el presupuesto o reducir el lote?` :
+    ` With ${formatBs(result.budget)} Bs the budget is short by ${formatBs(result.shortfall)} Bs. Can you raise it or reduce the batch?`);
+  return cost + (es ? ` Con ${formatBs(result.budget)} Bs quedan ${formatBs(result.remaining!)} Bs.` : ` With ${formatBs(result.budget)} Bs, ${formatBs(result.remaining!)} Bs remain.`);
+}
 
 export function configuredProviders() {
   return (process.env.AI_PROVIDERS ?? (process.env.ANTHROPIC_API_KEY ? "claude" : "none")).split(",").map(name=>name.trim());
@@ -136,6 +162,7 @@ export function createAssistant(db: Db, override?: Provider) {
       }
       current.language = output.input.locale;
       const words = questions[current.language];
+      const askBatch = batchQuestion(current.language,orders.map(order => order.number).sort((a,b) => a-b));
       const provider = metrics!.provider;
       if (output.name === "out_of_scope") {
         log(metrics,start,"out_of_scope");
@@ -144,7 +171,8 @@ export function createAssistant(db: Db, override?: Provider) {
       if (output.name === "ask_clarification") {
         const safe = grounded(output.input.question,current.messages);
         log(metrics,start,safe ? "clarification" : "grounding_fail");
-        return reply("clarification",safe ? output.input.question : words[output.input.missingFields[0]],{provider,missingFields:output.input.missingFields});
+        const field = output.input.missingFields[0];
+        return reply("clarification",safe ? output.input.question : field === "batch" ? askBatch : words[field],{provider,missingFields:output.input.missingFields});
       }
       const input = output.input;
       if (!input.keepRecipes || !input.keepPrices) {
@@ -160,14 +188,14 @@ export function createAssistant(db: Db, override?: Provider) {
       } catch(error) {
         if (!(error instanceof z.ZodError)) throw error;
         log(metrics,start,"clarification");
-        return reply("clarification",words.batch,{provider,missingFields:["batch"]});
+        return reply("clarification",askBatch,{provider,missingFields:["batch"]});
       }
       const fields = current.fields = {
         ...current.fields,budgetBs:input.budgetBs ?? current.fields.budgetBs,endAboveMinimum:input.endAboveMinimum ?? current.fields.endAboveMinimum,
       };
       if (!fields.batch || fields.budgetBs === null) {
         log(metrics,start,"clarification");
-        return reply("clarification",!fields.batch ? words.batch : words.budget,{provider,missingFields:[!fields.batch ? "batch" : "budget"]});
+        return reply("clarification",!fields.batch ? askBatch : words.budget,{provider,missingFields:[!fields.batch ? "batch" : "budget"]});
       }
       if (fields.endAboveMinimum === null) {
         const costs = [false,true].map(endAboveMinimum => calculatePurchase(db,{batch:fields.batch!,budgetBs:fields.budgetBs,endAboveMinimum}).total);
@@ -178,10 +206,8 @@ export function createAssistant(db: Db, override?: Provider) {
         return reply("clarification",text + " " + words.minimum,{provider,missingFields:["minimum"]});
       }
       const result = calculatePurchase(db,{batch:fields.batch,budgetBs:fields.budgetBs,endAboveMinimum:fields.endAboveMinimum});
-      const message = result.shortfall !== null ? (current.language === "es" ? `Faltan ${formatBs(result.shortfall)} Bs. ¿Puedes aumentar el presupuesto o reducir el lote?` :
-        `The budget is short by ${formatBs(result.shortfall)} Bs. Can you raise it or reduce the batch?`) : "";
       log(metrics,start,"intent");
-      return reply("result",message,{method:"assistant",result,provider});
+      return reply("result",explainResult(current.language,result,fields.orderNumbers),{method:"assistant",result,provider});
     } finally { current.working = false; }
   };
 }

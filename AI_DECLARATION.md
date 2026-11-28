@@ -2,7 +2,7 @@
 
 ## Development assistance
 
-Codex assisted with implementation, test fixtures, scenario verification, and documentation. The maintainers selected the restaurant workflows and the purchase assistant, defined the API and role boundaries in the issue tracker, and chose the demo priorities. This record covers the work in the current checkout. Add other tools and contributions used by the team before submission.
+Codex assisted with implementation, test fixtures, scenario verification, and documentation. Claude Code assisted with aligning the ticket, delivery, approval, receipt, and ledger behavior with the issue acceptance criteria, and with the matching tests. The maintainers selected the restaurant workflows and the purchase assistant, defined the API and role boundaries in the issue tracker, and chose the demo priorities. This record covers the work in the current checkout. Add other tools and contributions used by the team before submission.
 
 ## Application features
 

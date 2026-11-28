@@ -6,19 +6,19 @@ export const mode = z.enum(["table", "takeaway"]);
 export const ticketStatus = z.enum(["pending", "in_preparation", "ready"]);
 export const orderStatus = z.enum(["open", "ready", "delivered"]);
 export const errorEnvelope = z.object({ error: z.object({
-  code: z.enum(["VALIDATION","UNAUTHENTICATED","FORBIDDEN_ROLE","FORBIDDEN_STATION","INSUFFICIENT_STOCK","IDEMPOTENCY_KEY_REUSED","INVALID_TRANSITION","STALE_INPUTS","NOT_FOUND","AI_UNAVAILABLE"]),
+  code: z.enum(["VALIDATION","UNAUTHENTICATED","FORBIDDEN_ROLE","FORBIDDEN_STATION","INSUFFICIENT_STOCK","IDEMPOTENCY_KEY_REUSED","INVALID_TRANSITION","STALE_INPUTS","NOT_FOUND","AI_UNAVAILABLE","INTERNAL"]),
   message: z.string(), details: z.unknown().optional(),
 }) });
 export const event = z.object({
-  type: z.enum(["sale.accepted","ticket.updated","stock.changed","quote.applied","proposal.updated"]),
+  type: z.enum(["sale.accepted","sale.delivered","ticket.updated","stock.changed","quote.applied","proposal.updated"]),
   stateVersion: z.int().nonnegative(), refId: z.string(),
 });
 export const signIn = z.object({ role, pin: z.string().regex(/^\d{4}$/) });
 export const line = z.object({ productId: z.string().min(1), qty: z.int().min(1).max(500) });
 export const saleRequest = z.object({
-  idempotencyKey: z.string().min(1).max(128), mode, table: z.int().positive().optional(), lines: z.array(line).min(1).max(100),
+  idempotencyKey: z.string().min(1).max(128), mode, table: z.int().min(1).max(20).optional(), lines: z.array(line).min(1).max(100),
 }).refine(sale => sale.mode === "table" ? sale.table !== undefined : sale.table === undefined, { path: ["table"], message: "Table is required only for table service" });
-export const transitionRequest = z.object({ status: ticketStatus });
+export const transitionRequest = z.object({ to: ticketStatus, expectedStatus: ticketStatus });
 export const quoteRequest = z.object({
   supplierId: z.string(), supplyId: z.string(), price: z.string().regex(/^\d{1,8}(\.\d{1,6})?$/),
   unit: z.enum(["Bs/kg","Bs/g","Bs/L","Bs/ml","Bs/unid"]), effectiveAt: z.iso.date(),
@@ -34,7 +34,13 @@ export const orderBatchRequest = z.object({
   endAboveMinimum: z.boolean(),
 });
 export const planRequest = z.union([purchaseRequest,orderBatchRequest]);
-export const proposalRequest = z.object({ input:planRequest,inputVersion:z.int().nonnegative() });
+export const proposalMethod = z.enum(["form","assistant","assistant-local"]);
+export const proposalRequest = z.object({ input:planRequest,inputVersion:z.int().nonnegative(),method:proposalMethod });
+export const approveRequest = z.object({ inputVersion:z.int().nonnegative() });
+export const receiveRequest = z.object({
+  idempotencyKey:z.string().min(1).max(128),
+  lines:z.array(z.object({ supplyId:z.string(),qtyReceived:z.int().nonnegative().max(10_000_000) })).min(1).max(13),
+});
 const amount = z.int().nonnegative().nullable();
 const purchaseLine = z.object({
   supplyId:z.string(),needed:z.int().nonnegative(),onHand:z.int(),toBuy:z.int().nonnegative(),
@@ -58,5 +64,6 @@ export const saleResponse = z.object({
 });
 export const assistantRequest = z.object({ conversationId: z.string().optional(), text: z.string().min(1).max(10000) });
 export type Role = z.infer<typeof role>;
+export type TicketStatus = z.infer<typeof ticketStatus>;
 export type Batch = z.infer<typeof purchaseRequest>["batch"];
 export type PurchaseResult = z.infer<typeof purchaseResult>;

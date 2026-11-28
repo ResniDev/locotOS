@@ -16,15 +16,15 @@ export function openDatabase(path = process.env.LOCOTOS_DB || "data/locotos.sqli
     CREATE TABLE IF NOT EXISTS recipe_lines (productId TEXT REFERENCES products, supplyId TEXT REFERENCES supplies, qty INTEGER NOT NULL, PRIMARY KEY(productId,supplyId));
     CREATE TABLE IF NOT EXISTS inventory_snapshot (supplyId TEXT PRIMARY KEY REFERENCES supplies, qty INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS quotes (id TEXT PRIMARY KEY, supplyId TEXT NOT NULL REFERENCES supplies, supplierId TEXT NOT NULL REFERENCES suppliers, price TEXT NOT NULL, unit TEXT NOT NULL, unitCost INTEGER NOT NULL, effectiveAt TEXT NOT NULL, source TEXT NOT NULL, rawText TEXT);
-    CREATE TABLE IF NOT EXISTS sales (number INTEGER PRIMARY KEY AUTOINCREMENT, idempotencyKey TEXT NOT NULL UNIQUE, requestHash TEXT NOT NULL, mode TEXT NOT NULL, tableNumber INTEGER, total INTEGER NOT NULL, cost INTEGER NOT NULL, stateVersion INTEGER NOT NULL, at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS sales (number INTEGER PRIMARY KEY AUTOINCREMENT, idempotencyKey TEXT NOT NULL UNIQUE, requestHash TEXT NOT NULL, mode TEXT NOT NULL, tableNumber INTEGER, total INTEGER NOT NULL, cost INTEGER NOT NULL, stateVersion INTEGER NOT NULL, at TEXT NOT NULL, deliveredAt TEXT);
     CREATE TABLE IF NOT EXISTS sale_lines (id INTEGER PRIMARY KEY, saleNumber INTEGER NOT NULL REFERENCES sales, productId TEXT NOT NULL REFERENCES products, qty INTEGER NOT NULL, price INTEGER NOT NULL, cost INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS tickets (id INTEGER PRIMARY KEY, saleNumber INTEGER NOT NULL REFERENCES sales, station TEXT NOT NULL, status TEXT NOT NULL, at TEXT NOT NULL, UNIQUE(saleNumber,station));
+    CREATE TABLE IF NOT EXISTS tickets (id INTEGER PRIMARY KEY, saleNumber INTEGER NOT NULL REFERENCES sales, station TEXT NOT NULL, status TEXT NOT NULL, pendingAt TEXT NOT NULL, inPreparationAt TEXT, readyAt TEXT, UNIQUE(saleNumber,station));
     CREATE TABLE IF NOT EXISTS stock_movements (id INTEGER PRIMARY KEY, supplyId TEXT NOT NULL REFERENCES supplies, delta INTEGER NOT NULL, kind TEXT NOT NULL, refType TEXT NOT NULL, refId TEXT NOT NULL, actorRole TEXT NOT NULL, at TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS movements_supply ON stock_movements(supplyId);
     CREATE TABLE IF NOT EXISTS historical_orders (id TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS historical_waste (id TEXT PRIMARY KEY, data TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS purchase_proposals (id TEXT PRIMARY KEY, stateVersion INTEGER NOT NULL, data TEXT NOT NULL, approvedAt TEXT);
-    CREATE TABLE IF NOT EXISTS purchase_receipts (proposalId TEXT PRIMARY KEY REFERENCES purchase_proposals, at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS purchase_proposals (id TEXT PRIMARY KEY, stateVersion INTEGER NOT NULL, method TEXT NOT NULL, data TEXT NOT NULL, approvedAt TEXT, approvedBy TEXT);
+    CREATE TABLE IF NOT EXISTS purchase_receipts (proposalId TEXT PRIMARY KEY REFERENCES purchase_proposals, idempotencyKey TEXT NOT NULL UNIQUE, lines TEXT NOT NULL, at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS ai_runs (id INTEGER PRIMARY KEY, provider TEXT NOT NULL, model TEXT NOT NULL, inputTokens INTEGER NOT NULL, outputTokens INTEGER NOT NULL, latency INTEGER NOT NULL, outcome TEXT NOT NULL);
   `);
   db.transaction(() => {

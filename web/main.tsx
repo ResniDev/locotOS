@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { formatBs, normalizeQuote } from "../shared/money.js";
-import type { Batch, PurchaseResult, Role } from "../shared/contract.js";
-import { products } from "../shared/seed.js";
+import type { Batch, PurchaseResult, Role, TicketStatus } from "../shared/contract.js";
+import { products, supplies } from "../shared/seed.js";
 import "./style.css";
 
 const roles: Record<Role, string> = { cashier: "Caja", kitchen: "Cocina", bar: "Bar", manager: "Gerencia" };
@@ -11,15 +11,16 @@ const bs = (n: number | null) => n === null ? "Sin cotización" : `${formatBs(n)
 const exactBs = (n:number) => n % 10_000 === 0 ? bs(n) : `${(n/1_000_000).toFixed(6).replace(/0+$/,"")} Bs`;
 
 class RequestError extends Error {
-  constructor(message:string, public status:number) { super(message); }
+  constructor(message:string, public status:number, public code?:string, public details?:unknown) { super(message); }
 }
+const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
 
 async function api<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch("/api" + path, body === undefined ? {} : {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
   const result = await response.json();
-  if (!response.ok) throw new RequestError(result.error?.message ?? "Error de conexión",response.status);
+  if (!response.ok) throw new RequestError(result.error?.message ?? "Error de conexión",response.status,result.error?.code,result.error?.details);
   return result;
 }
 
@@ -34,75 +35,143 @@ function useResource<T>(path: string) {
   useEffect(() => {
     void refresh();
     const events = new EventSource("/api/events");
-    events.onmessage = () => void refresh();
-    events.addEventListener("connected", () => { setStale(false); void refresh(); });
+    let seenVersion: string | undefined;
+    let silence: ReturnType<typeof setTimeout>;
+    // The server sends a heartbeat every 5 s; 12 s of silence means this device lost the LAN.
+    const alive = () => { setStale(false); clearTimeout(silence); silence = setTimeout(() => setStale(true),12_000); };
+    const versionSeen = (version: string) => {
+      if (version !== seenVersion) void refresh();
+      seenVersion = version;
+    };
+    events.onmessage = message => { alive(); seenVersion = String(JSON.parse(message.data).stateVersion); void refresh(); };
+    events.addEventListener("connected", message => { alive(); seenVersion = message.data; void refresh(); });
+    events.addEventListener("heartbeat", message => { alive(); versionSeen(message.data); });
     events.onerror = () => setStale(true);
-    return () => events.close();
+    return () => { clearTimeout(silence); events.close(); };
   },[refresh]);
   return { data,error,stale,refresh };
 }
 
+type Payload = { mode: "table"|"takeaway"; table?: number; lines: { productId: string; qty: number }[]; idempotencyKey: string };
+type Shortage = { supplyId:string; needed:number; available:number };
+type Order = { number:number; mode:string; table:number|null; total:number; status:"open"|"ready"|"delivered"; tickets:{ station:string; status:TicketStatus }[] };
+const supplyById = (id:string) => supplies.find(s => s.id === id)!;
+const orderStatus = { open:"En preparación", ready:"Listo para entregar", delivered:"Entregado" };
+
 function Cashier() {
   const { data,error,stale } = useResource<{ products: typeof products }>("/menu");
+  const orders = useResource<Order[]>("/sales");
   const [mode,setMode] = useState<"table"|"takeaway">("table");
   const [table,setTable] = useState(1);
   const [qty,setQty] = useState<Record<string,number>>({});
   const [result,setResult] = useState("");
+  const [shortages,setShortages] = useState<Shortage[]>([]);
   const [busy,setBusy] = useState(false);
-  type Payload = { mode: typeof mode; table?: number; lines: { productId: string; qty: number }[]; idempotencyKey: string };
-  const [pending,setPending] = useState<Payload | null>(() => JSON.parse(sessionStorage.getItem("pending-sale") ?? "null"));
+  const [pending,setPending] = useState<Payload | null>(() => JSON.parse(localStorage.getItem("pending-sale") ?? "null"));
   const lines = (data?.products ?? []).filter(p => qty[p.id] > 0).map(p => ({ productId: p.id, qty: qty[p.id] }));
   const total = (data?.products ?? []).reduce((sum,p) => sum + (qty[p.id] ?? 0) * p.price,0);
   const containers = mode === "takeaway" ? (data?.products ?? []).filter(p => p.station === "kitchen").reduce((sum,p) => sum + (qty[p.id] ?? 0),0) : 0;
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    const payload: Payload = pending ?? { mode, table: mode === "table" ? table : undefined, lines,
-      idempotencyKey: Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("") };
-    sessionStorage.setItem("pending-sale",JSON.stringify(payload));
-    setPending(payload); setBusy(true); setResult("");
-    try {
-      const sale = await api<{ number:number; total:number }>("/sales",payload);
-      sessionStorage.removeItem("pending-sale"); setPending(null); setQty({});
-      setResult(`Pedido ${sale.number} confirmado · ${bs(sale.total)}`);
-    } catch (err) {
-      if (err instanceof RequestError && [400,409].includes(err.status)) {
-        sessionStorage.removeItem("pending-sale"); setPending(null);
+  const short = new Set(shortages.map(line => line.supplyId));
+  const settle = () => { localStorage.removeItem("pending-sale"); setPending(null); };
+  const accepted = (sale: { number:number; total:number }) => {
+    settle(); setQty({}); setShortages([]);
+    setResult(`Pedido ${sale.number} confirmado · ${bs(sale.total)}`);
+    void orders.refresh();
+  };
+  const send = useCallback(async (payload: Payload) => {
+    setBusy(true); setResult(""); setShortages([]);
+    try { accepted(await api<{ number:number; total:number }>("/sales",payload)); }
+    catch (err) {
+      if (err instanceof RequestError && [409,422].includes(err.status)) {
+        settle();
+        if (err.code === "INSUFFICIENT_STOCK") setShortages(err.details as Shortage[]);
       }
       setResult(String(err));
     }
     finally { setBusy(false); }
+  },[orders.refresh]);
+  // The sale may have committed before the response was lost, so look the key up before resending it.
+  const recover = useCallback(async (payload: Payload) => {
+    setBusy(true);
+    try {
+      accepted(await api<{ number:number; total:number }>("/sales/by-key/" + encodeURIComponent(payload.idempotencyKey)));
+      setBusy(false);
+    } catch (err) {
+      setBusy(false);
+      if (err instanceof RequestError && err.status === 404) await send(payload);
+      else setResult("Sin conexión. El pedido se recuperará al reconectar.");
+    }
+  },[send]);
+  const [initial] = useState(pending);
+  useEffect(() => { if (initial) void recover(initial); },[initial,recover]);
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (pending) return recover(pending);
+    const payload: Payload = { mode, table: mode === "table" ? table : undefined, lines, idempotencyKey: newKey() };
+    localStorage.setItem("pending-sale",JSON.stringify(payload));
+    setPending(payload);
+    await send(payload);
   }
-  return <section><h1>Nuevo pedido</h1>{stale && <p role="status">Sin conexión con el servidor.</p>}{error && <p role="alert">{error}</p>}
+  return <section><h1>Nuevo pedido</h1>{stale && <p role="status">Sin conexión con la caja. Los datos pueden estar desactualizados.</p>}{error && <p role="alert">{error}</p>}
     <form onSubmit={submit}>
       <fieldset disabled={busy || !!pending}><legend>Servicio</legend><div className="fields">
         <label>Modalidad<select value={mode} onChange={e => setMode(e.target.value as typeof mode)}><option value="table">En mesa</option><option value="takeaway">Para llevar</option></select></label>
-        {mode === "table" && <label>Mesa<input type="number" min="1" required value={table} onChange={e => setTable(e.target.valueAsNumber)}/></label>}
-      </div><ul className="rows">{data?.products.map(p => <li key={p.id}><label className="product"><span>{p.name}<small>{bs(p.price)}</small></span>
+        {mode === "table" && <label>Mesa<input type="number" min="1" max="20" required value={table} onChange={e => setTable(e.target.valueAsNumber)}/></label>}
+      </div><ul className="rows">{data?.products.map(p => <li key={p.id} className={qty[p.id] > 0 && p.recipe.some(line => short.has(line.supplyId)) ? "warning" : undefined}><label className="product"><span>{p.name}<small>{bs(p.price)}</small></span>
         <input type="number" min="0" max="500" value={qty[p.id] ?? ""} placeholder="0" onChange={e => setQty({ ...qty,[p.id]: Number(e.target.value) })}/></label></li>)}</ul></fieldset>
       {containers > 0 && <p>{containers} envases incluidos</p>}
-      {pending ? <p role="status">Confirmación pendiente. Reintenta el mismo pedido.</p> : <p><strong>Total {bs(total)}</strong></p>}
+      {pending ? <p role="status">Confirmando… {pending.lines.reduce((sum,line) => sum + line.qty,0)} porciones.</p> : <p><strong>Total {bs(total)}</strong></p>}
+      {shortages.length > 0 && <ul role="alert">{shortages.map(line => {
+        const supply = supplyById(line.supplyId);
+        return <li key={line.supplyId}>Falta {supply.name.toLowerCase()}: se necesitan {line.needed} {supply.unit}, hay {line.available} {supply.unit}</li>;
+      })}</ul>}
       <button disabled={busy || (!lines.length && !pending)}>{pending ? "Recuperar pedido" : "Confirmar pedido"}</button>
-    </form>{result && <p role="status">{result}</p>}</section>;
+    </form>{result && <p role="status">{result}</p>}
+    <h2>Pedidos aceptados</h2>
+    {orders.data?.every(order => order.status === "delivered") && <p>Los pedidos confirmados aparecerán aquí.</p>}
+    <ul className="rows">{orders.data?.filter(order => order.status !== "delivered").map(order => <li key={order.number}>
+      <span>Pedido {order.number} · {order.table ? `Mesa ${order.table}` : "Para llevar"} · {orderStatus[order.status]}
+        <small>{order.tickets.map(t => `${roles[t.station as Role]}: ${ticketLabels[t.status]}`).join(" · ")}</small></span>
+      {order.status === "ready" && <button disabled={busy} onClick={() => void api(`/sales/${order.number}/deliver`,{}).then(orders.refresh,err => setResult(String(err)))}>Entregado</button>}
+    </li>)}</ul></section>;
 }
 
-type Ticket = { id:number; saleNumber:number; status:"pending"|"in_preparation"|"ready"; lines:{ qty:number; name:string }[] };
+type Ticket = { id:number; saleNumber:number; status:TicketStatus; lines:{ qty:number; name:string }[] };
 const ticketLabels = { pending:"Pendiente", in_preparation:"En preparación", ready:"Listo" };
+const nextStatus = { pending:"in_preparation", in_preparation:"ready" } as const;
 function Station({ station }: { station:"kitchen"|"bar" }) {
   const { data,error,stale,refresh } = useResource<Ticket[]>("/tickets?station=" + station);
   const [failure,setFailure] = useState("");
   const [busy,setBusy] = useState<number>();
+  const [undo,setUndo] = useState<{ id:number; from:TicketStatus; to:TicketStatus }>();
+  useEffect(() => {
+    if (!undo) return;
+    const expire = setTimeout(() => setUndo(undefined),10_000);
+    return () => clearTimeout(expire);
+  },[undo]);
+  async function move(id:number, expectedStatus:TicketStatus, to:TicketStatus, undoable:boolean) {
+    setBusy(id); setFailure("");
+    try { await api(`/tickets/${id}/transition`,{ to,expectedStatus }); setUndo(undoable ? { id,from:expectedStatus,to } : undefined); }
+    catch (err) { setFailure(String(err)); }
+    finally { setBusy(undefined); await refresh(); }
+  }
+  const card = (ticket: Ticket) => {
+    const { status } = ticket;
+    return <article key={ticket.id}><header><h2>Pedido {ticket.saleNumber}</h2><span>{ticketLabels[status]}</span></header>
+    <ul>{ticket.lines.map((line,i) => <li key={i}>{line.qty} × {line.name}</li>)}</ul>
+    {status !== "ready" && <button disabled={stale || busy !== undefined} onClick={() => void move(ticket.id,status,nextStatus[status],true)}>
+      {status === "pending" ? "Iniciar preparación" : "Marcar listo"}</button>}
+    {undo?.id === ticket.id && <button className="secondary" disabled={stale || busy !== undefined} onClick={() => void move(ticket.id,undo.to,undo.from,false)}>Deshacer</button>}
+  </article>;
+  };
+  const ready = data?.filter(ticket => ticket.status === "ready") ?? [];
   return <section><h1>Pedidos de {roles[station].toLowerCase()}</h1>
-    {stale && <p role="status">Sin conexión. Los pedidos pueden estar desactualizados.</p>}
+    {stale && <p role="status">Sin conexión con la caja. Los datos pueden estar desactualizados.</p>}
     {(failure || error) && <p role="alert">{failure || error}</p>}
     {data?.length === 0 && <p>Los pedidos confirmados aparecerán aquí.</p>}
-    <div className="tickets">{data?.map(ticket => <article key={ticket.id}><header><h2>Pedido {ticket.saleNumber}</h2><span>{ticketLabels[ticket.status]}</span></header>
-      <ul>{ticket.lines.map((line,i) => <li key={i}>{line.qty} × {line.name}</li>)}</ul>
-      {ticket.status !== "ready" && <button disabled={stale || busy !== undefined} onClick={async () => {
-        setBusy(ticket.id); setFailure("");
-        try { await api(`/tickets/${ticket.id}/transition`,{ status: ticket.status === "pending" ? "in_preparation" : "ready" }); await refresh(); }
-        catch (err) { setFailure(String(err)); } finally { setBusy(undefined); }
-      }}>{ticket.status === "pending" ? "Iniciar preparación" : "Marcar listo"}</button>}
-    </article>)}</div></section>;
+    <div className="tickets">{data?.filter(ticket => ticket.status !== "ready").map(card)}</div>
+    {ready.length > 0 && <><h2>Listos</h2><div className="tickets">{ready.map(card)}</div></>}
+  </section>;
 }
 
 type Supply = { id:string; name:string; unit:string; supplierId:string; unitCost:number|null; onHand:number; minimum:number };
@@ -221,6 +290,17 @@ function Quotes({ summary, refresh }: { summary: Summary; refresh: () => Promise
 }
 
 type Plan = PurchaseResult;
+type Method = "form"|"assistant"|"assistant-local";
+const methodLabels: Record<Method,string> = { form:"Formulario", assistant:"Modelo en la nube", "assistant-local":"Modelo local (sin internet)" };
+function planChanges(before:Plan, after:Plan) {
+  const lines = after.requirements.flatMap(line => {
+    const old = before.requirements.find(r => r.supplyId === line.supplyId);
+    if (old?.toBuy === line.toBuy && old.lineCost === line.lineCost) return [];
+    const { name,unit } = supplyById(line.supplyId);
+    return [`${name}: ${old?.toBuy ?? 0} → ${line.toBuy} ${unit} · ${bs(old?.lineCost ?? 0)} → ${bs(line.lineCost)}`];
+  });
+  return [`Total: ${bs(before.total)} → ${bs(after.total)}`,...lines];
+}
 type PlanInput = { orderNumbers?:number[]; batch?:Batch; budgetBs:string|null; endAboveMinimum:boolean };
 type AssistantReply = {
   kind:string; conversationId:string; message:string; provider?:string;
@@ -233,8 +313,10 @@ function Purchase({ inventory }: { inventory:Supply[] }) {
   const [budget,setBudget] = useState("80");
   const [minimum,setMinimum] = useState(false);
   const [batch,setBatch] = useState<Batch>();
-  const [review,setReview] = useState<{ result:Plan; input:PlanInput; method:string }>();
-  const [proposal,setProposal] = useState<{ id:string; status:"pending"|"approved"|"received" }>();
+  const [review,setReview] = useState<{ result:Plan; input:PlanInput; method:Method }>();
+  const [proposal,setProposal] = useState<{ id:string; status:"draft"|"approved"|"received"; inputVersion:number; receiptKey:string }>();
+  const [received,setReceived] = useState<Record<string,number>>({});
+  const [changes,setChanges] = useState<string[]>([]);
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState("");
@@ -262,9 +344,9 @@ function Purchase({ inventory }: { inventory:Supply[] }) {
           if (answer.fields.endAboveMinimum !== null) setMinimum(answer.fields.endAboveMinimum);
         }
         if (answer.result && answer.fields.batch && answer.fields.endAboveMinimum !== null) {
-          setReview({ result:answer.result,method:answer.provider === "ollama" ? "Modelo local (sin internet)" : "Modelo en la nube",
+          setReview({ result:answer.result,method:answer.provider === "ollama" ? "assistant-local" : "assistant",
             input:{ batch:answer.fields.batch,budgetBs:answer.fields.budgetBs,endAboveMinimum:answer.fields.endAboveMinimum } });
-          setProposal(undefined);
+          setProposal(undefined); setChanges([]);
         }
         if (answer.kind === "fallback") document.querySelector<HTMLInputElement>("#purchase-budget")?.focus();
       });
@@ -275,8 +357,8 @@ function Purchase({ inventory }: { inventory:Supply[] }) {
       e.preventDefault();
       void perform(async () => {
         const input = form(batch);
-        setReview({ result:await api("/purchase-plans/calculate",input), input, method:"Formulario" });
-        setProposal(undefined);
+        setReview({ result:await api("/purchase-plans/calculate",input), input, method:"form" });
+        setProposal(undefined); setChanges([]);
       });
     }}><div className="fields">
       {batch ? <div><p>{batch.map(l=>`${l.qty} × ${l.productId} (${l.mode === "table" ? "mesa" : "para llevar"})`).join(", ")}</p><button type="button" onClick={()=>setBatch(undefined)}>Elegir pedidos</button></div> :
@@ -286,22 +368,42 @@ function Purchase({ inventory }: { inventory:Supply[] }) {
     </div><button disabled={busy}>Calcular compra</button></form>
     {error && <p role="alert">{error}</p>}
     {result && review && <div aria-live="polite"><h3>Compra para el lote · {bs(result.total)}</h3>
-      <p>{review.method} · Presupuesto {result.budget === null ? "sin límite" : bs(result.budget)} · {review.input.endAboveMinimum ? "Mantener el mínimo" : "Puede quedar bajo el mínimo"}</p>
+      <p>{methodLabels[review.method]} · Presupuesto {result.budget === null ? "sin límite" : bs(result.budget)} · {review.input.endAboveMinimum ? "Mantener el mínimo" : "Puede quedar bajo el mínimo"}</p>
       {result.shortfall !== null && <p>Faltan {bs(result.shortfall)} en el presupuesto.</p>}
       {result.remaining !== null && <p>Quedan {bs(result.remaining)} del presupuesto.</p>}
       <ul>{result.requirements.filter(r => r.toBuy).map(r => <li key={r.supplyId}>{supply(r.supplyId)?.name} · {r.toBuy} {supply(r.supplyId)?.unit} · {bs(r.lineCost)}</li>)}</ul>
       <p>Reponer hasta el mínimo cuesta <strong>{bs(result.replenishment.total)}</strong>. {result.replenishment.coversBatch ? "Cubre el lote." : "No cubre el lote."}</p>
       {result.replenishment.missing.length > 0 && <ul>{result.replenishment.missing.map(line => <li key={line.supplyId}>Faltan {line.short} {supply(line.supplyId)?.unit} de {supply(line.supplyId)?.name} después de reponer</li>)}</ul>}
-      {result.feasible && (!proposal || proposal.status === "pending") && <button disabled={busy} onClick={() => void perform(async () => {
-        const next = proposal ?? await api<{id:string;status:"pending"}>("/purchase-proposals",{input:review.input,inputVersion:result.inputVersion});
-        setProposal(next);
-        await api(`/purchase-proposals/${next.id}/approve`,{});
-        setProposal({id:next.id,status:"approved"});
+      {result.feasible && !proposal && <button disabled={busy} onClick={() => void perform(async () => {
+        const saved = await api<{ id:string }>("/purchase-proposals",{ input:review.input,inputVersion:result.inputVersion,method:review.method });
+        setProposal({ id:saved.id,status:"draft",inputVersion:result.inputVersion,receiptKey:newKey() });
+      })}>Guardar propuesta</button>}
+      {changes.length > 0 && <div role="alert"><p>El inventario o una cotización cambió. Revisa los nuevos montos y aprueba de nuevo.</p><ul>{changes.map(change => <li key={change}>{change}</li>)}</ul></div>}
+      {proposal?.status === "draft" && result.feasible && <button disabled={busy} onClick={() => void perform(async () => {
+        try {
+          await api(`/purchase-proposals/${proposal.id}/approve`,{ inputVersion:proposal.inputVersion });
+          setChanges([]);
+          setReceived(Object.fromEntries(result.requirements.filter(r => r.toBuy).map(r => [r.supplyId,r.toBuy])));
+          setProposal({ ...proposal,status:"approved" });
+        } catch (err) {
+          if (!(err instanceof RequestError) || err.code !== "STALE_INPUTS") throw err;
+          const latest = (err.details as { result:Plan }).result;
+          setChanges(planChanges(result,latest));
+          setReview({ ...review,result:latest });
+          setProposal({ ...proposal,inputVersion:latest.inputVersion });
+        }
       })}>Aprobar compra</button>}
-      {proposal?.status === "approved" && <><p>Compra aprobada. Registra la llegada de los insumos.</p><button disabled={busy} onClick={() => void perform(async () => {
-        await api(`/purchase-proposals/${proposal.id}/receive`,{});
-        setProposal({...proposal,status:"received"});
-      })}>Registrar recepción</button></>}
+      {proposal?.status === "approved" && <form onSubmit={e => {
+        e.preventDefault();
+        void perform(async () => {
+          await api(`/purchase-proposals/${proposal.id}/receive`,{ idempotencyKey:proposal.receiptKey,
+            lines:Object.entries(received).map(([supplyId,qtyReceived]) => ({ supplyId,qtyReceived })) });
+          setProposal({ ...proposal,status:"received" });
+        });
+      }}><p>Compra aprobada. Registra lo que llegó; puede diferir de lo pedido.</p><div className="fields">
+        {Object.entries(received).map(([supplyId,qty]) => <label key={supplyId}>{supply(supplyId)?.name} ({supply(supplyId)?.unit})
+          <input type="number" min="0" step="1" required value={qty} onChange={e => setReceived({ ...received,[supplyId]:e.target.valueAsNumber })}/></label>)}
+      </div><button disabled={busy}>Registrar recepción</button></form>}
       {proposal?.status === "received" && <p>Recepción registrada en el inventario.</p>}
     </div>}
   </section>;

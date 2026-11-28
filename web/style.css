@@ -21,6 +21,8 @@ input,select { border-radius: .35rem; border: 1px solid #9c8576; background: #ff
 button { border: 1px solid #8c3321; border-radius: .35rem; background: #8c3321; color: #fff; font-weight: 700; cursor: pointer; }
 button:hover { background: #692215; }
 button:disabled { opacity: .55; cursor: default; }
+button.secondary { background: transparent; color: #8c3321; margin-left: .5rem; }
+button.secondary:hover { background: #f4e4df; }
 fieldset { border: 0; padding: 0; margin: 0; }
 legend { margin-bottom: .7rem; font-weight: 700; }
 form { margin: 0 0 1rem; }

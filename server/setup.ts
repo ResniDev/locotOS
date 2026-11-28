@@ -13,9 +13,11 @@ if (process.argv.includes("--reset")) {
       const checkpoint = current.pragma("wal_checkpoint(TRUNCATE)") as { busy: number }[];
       if (checkpoint[0].busy) throw new Error("Stop the server before resetting");
       current.transaction(() => {
-        for (const table of ["purchase_receipts","purchase_proposals","ai_runs","stock_movements","tickets","sale_lines","sales","historical_orders","historical_waste","quotes","inventory_snapshot","recipe_lines","products","supplies","suppliers","app_state","sqlite_sequence"]) {
-          current.exec("DELETE FROM " + table);
+        // Drop rather than empty the tables so a reset also picks up schema changes.
+        for (const table of ["purchase_receipts","purchase_proposals","ai_runs","stock_movements","tickets","sale_lines","sales","historical_orders","historical_waste","quotes","inventory_snapshot","recipe_lines","products","supplies","suppliers","app_state"]) {
+          current.exec("DROP TABLE IF EXISTS " + table);
         }
+        current.exec("DELETE FROM sqlite_sequence");
       }).exclusive();
     } finally {
       current.close();
