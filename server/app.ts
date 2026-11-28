@@ -25,7 +25,11 @@ class ApiError extends Error {
   }
 }
 
-export function createApp(database: Db | Store = openDatabase(), provider?: (prompt: string, context: unknown) => Promise<ProviderResult>) {
+export function createApp(
+  database: Db | Store = openDatabase(),
+  provider?: (prompt: string, context: unknown) => Promise<ProviderResult>,
+  { secureSessionCookie = false } = {},
+) {
   const db = database instanceof Store ? database : sqliteStore(database);
   const app = new Hono<{ Variables: { role: contract.Role } }>();
   const findSession = db.prepare<[string, string], contract.Role>(
@@ -70,7 +74,7 @@ export function createApp(database: Db | Store = openDatabase(), provider?: (pro
     if (demoPins[role] !== pin) throw new ApiError(401,"UNAUTHENTICATED","Incorrect demo PIN");
     const session = randomUUID();
     await replaceSession.immediate(getCookie(c,"locotos"),session,role);
-    setCookie(c,"locotos",session,{ httpOnly:true, sameSite:"Strict", path:"/", maxAge:demoSessionSeconds });
+    setCookie(c,"locotos",session,{ httpOnly:true, secure:secureSessionCookie, sameSite:"Strict", path:"/", maxAge:demoSessionSeconds });
     return c.json({ role });
   });
   app.use("/api/*", async (c,next) => {
