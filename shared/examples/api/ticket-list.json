@@ -9,9 +9,11 @@
       "saleNumber": 101,
       "station": "kitchen",
       "status": "pending",
-      "pendingAt": "2026-11-28T07:11:07.930Z",
+      "pendingAt": "2026-11-28T13:12:42.366Z",
       "inPreparationAt": null,
       "readyAt": null,
+      "mode": "table",
+      "table": 3,
       "lines": [
         {
           "qty": 6,

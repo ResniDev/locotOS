@@ -2,7 +2,8 @@ import { z } from "zod";
 import { purchaseRequest, type Batch, type PurchaseResult } from "../shared/contract.js";
 import { parseBs } from "../shared/money.js";
 import { packagingId, products } from "../shared/seed.js";
-import { stock, version, type Db } from "./db.js";
+import { stock, version } from "./db.js";
+import type { Store } from "./store.js";
 
 export function requirements(batch: Batch) {
   const used = new Map<string, number>();
@@ -17,22 +18,34 @@ export function requirements(batch: Batch) {
   return used;
 }
 
-export function batchFromOrders(db: Db, numbers: number[]): Batch {
-  return db.transaction(() => numbers.flatMap((number, index) => {
-    const sale = db.prepare<[number], { mode: Batch[number]["mode"] }>("SELECT mode FROM sales WHERE number=?").get(number);
-    if (!sale) throw new z.ZodError([{ code: "custom", path: ["fromOrders",index], message: "Unknown live order" }]);
-    return db.prepare<[number], { productId: string; qty: number }>("SELECT productId,qty FROM sale_lines WHERE saleNumber=? ORDER BY id").all(number)
-      .map(line => ({ ...line, mode: sale.mode }));
-  }))();
+export function batchFromOrders(db: Store, numbers: number[]): Promise<Batch> {
+  return db.transaction(async () => {
+    if (!numbers.length) return [];
+    const rows = await db.prepare<number[], Batch[number] & { saleNumber:number }>(`
+      SELECT sl.saleNumber, sl.productId, sl.qty, s.mode FROM sale_lines sl JOIN sales s ON s.number=sl.saleNumber
+      WHERE sl.saleNumber IN (${numbers.map(() => "?").join(",")}) ORDER BY sl.id
+    `).all(...numbers);
+    const byNumber = new Map<number,Batch>();
+    for (const { saleNumber, ...line } of rows) {
+      const lines = byNumber.get(saleNumber) ?? [];
+      lines.push(line);
+      byNumber.set(saleNumber,lines);
+    }
+    return numbers.flatMap((number,index) => {
+      const lines = byNumber.get(number);
+      if (!lines) throw new z.ZodError([{ code:"custom",path:["fromOrders",index],message:"Unknown live order" }]);
+      return lines;
+    });
+  })();
 }
 
-export function calculatePurchase(db: Db, input: z.input<typeof purchaseRequest>): PurchaseResult {
+export function calculatePurchase(db: Store, input: z.input<typeof purchaseRequest>): Promise<PurchaseResult> {
   const { batch, budgetBs, endAboveMinimum } = purchaseRequest.parse(input);
   const needed = requirements(batch);
   const budget = budgetBs === null ? null : parseBs(budgetBs);
-  return db.transaction(() => {
-    const inputVersion = version(db);
-    const inventory = stock(db);
+  return db.transaction(async () => {
+    const inputVersion = await version(db);
+    const inventory = await stock(db);
     const line = (supply: typeof inventory[number], toBuy: number) => ({
       supplyId: supply.id, needed: needed.get(supply.id) ?? 0, onHand: supply.onHand, toBuy,
       unitCost: supply.unitCost, lineCost: toBuy === 0 ? 0 : supply.unitCost === null ? null : toBuy * supply.unitCost,

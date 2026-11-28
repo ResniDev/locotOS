@@ -30,6 +30,13 @@ form { margin: 0 0 1rem; }
 .rows { list-style: none; padding: 0; max-width: 40rem; }
 .product { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #d9c9b6; padding: .6rem 0; gap: 1rem; }
 .product input { width: 5rem; }
+.stock-low, .stock-sold-out { border-radius: .3rem; padding: .1rem .3rem; }
+.stock-low { background: #ffe3a3; color: #573300; }
+.stock-sold-out { background: #f4e4df; color: #8c3321; }
+.supplier-order-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; }
+.supplier-order-list article { min-width: 0; border: 1px solid #d9c9b6; border-radius: .75rem; background: #fffcf7; padding: 1rem; overflow-wrap: anywhere; }
+.supplier-order-list h4 { margin: 0; }
+.supplier-order-list textarea { width: 100%; }
 small { display: block; font-size: .9rem; margin-top: .2rem; }
 .scroll { overflow: auto; margin: .8rem 0; }
 table { border-collapse: collapse; min-width: 100%; }

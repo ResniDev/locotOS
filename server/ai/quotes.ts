@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { normalizeQuote } from "../../shared/money.js";
 import { aliases,suppliers,supplies,products } from "../../shared/seed.js";
-import { stock,type Db } from "../db.js";
+import { stock } from "../db.js";
+import type { Store } from "../store.js";
 import { claude,configuredProviders,ollama,type ProviderResult } from "./assistant.js";
 import { quotePrompt } from "./prompts/quote.js";
 
@@ -29,7 +30,7 @@ const units = {
   "Bs/L":{base:"ml",divisor:1000,unit:"Bs/ml"}, "Bs/ml":{base:"ml",divisor:1,unit:"Bs/ml"},
   "Bs/unid":{base:"unid",divisor:1,unit:"Bs/unid"}, "Bs/docena":{base:"unid",divisor:12,unit:"Bs/unid"},
 };
-export function createQuoteCapture(db:Db, extract?:typeof claude) {
+export function createQuoteCapture(db:Store, extract?:typeof claude) {
   return async (raw:unknown) => {
     const input = captureRequest.parse(raw);
     const start = performance.now();
@@ -47,16 +48,16 @@ export function createQuoteCapture(db:Db, extract?:typeof claude) {
           else continue;
           const parsed = schema.safeParse(metrics.call);
           if (parsed.success) { result = parsed.data; break; }
-          db.prepare("INSERT INTO ai_runs(provider,model,inputTokens,outputTokens,latency,outcome) VALUES(?,?,?,?,?,'schema_failure')")
+          await db.prepare("INSERT INTO ai_runs(provider,model,inputTokens,outputTokens,latency,outcome) VALUES(?,?,?,?,?,'schema_failure')")
             .run(metrics.provider,metrics.model,metrics.inputTokens,metrics.outputTokens,Math.round(performance.now()-start));
           metrics = undefined;
         } catch {
-          db.prepare("INSERT INTO ai_runs(provider,model,inputTokens,outputTokens,latency,outcome) VALUES(?,'',0,0,?,'provider_error')")
+          await db.prepare("INSERT INTO ai_runs(provider,model,inputTokens,outputTokens,latency,outcome) VALUES(?,'',0,0,?,'provider_error')")
             .run(provider === "override" ? "test" : provider,Math.round(performance.now()-start));
         }
       }
       if (!result) return {kind:"fallback",candidates:[]};
-      const inventory = stock(db);
+      const inventory = await stock(db);
       const candidates = result.input.candidates.map(candidate => {
         const supplierId = resolve(candidate.supplierRef,suppliers);
         const supplyId = resolve(candidate.supplyRef,supplies);
@@ -85,7 +86,7 @@ export function createQuoteCapture(db:Db, extract?:typeof claude) {
     } catch {
       return {kind:"fallback",candidates:[]};
     } finally {
-      db.prepare("INSERT INTO ai_runs(provider,model,inputTokens,outputTokens,latency,outcome) VALUES(?,?,?,?,?,?)")
+      await db.prepare("INSERT INTO ai_runs(provider,model,inputTokens,outputTokens,latency,outcome) VALUES(?,?,?,?,?,?)")
         .run(metrics?.provider ?? "none",metrics?.model ?? "",metrics?.inputTokens ?? 0,metrics?.outputTokens ?? 0,Math.round(performance.now()-start),outcome);
     }
   };

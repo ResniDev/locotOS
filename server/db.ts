@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { historicalOrders, historicalWaste, priceHistory, products, supplies, suppliers } from "../shared/seed.js";
+import type { Store } from "./store.js";
 
 export function openDatabase(path = process.env.LOCOTOS_DB || "data/locotos.sqlite") {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
@@ -10,6 +11,7 @@ export function openDatabase(path = process.env.LOCOTOS_DB || "data/locotos.sqli
   db.pragma("foreign_keys = ON");
   db.exec(`
     CREATE TABLE IF NOT EXISTS app_state (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS demo_sessions (tokenHash TEXT PRIMARY KEY, role TEXT NOT NULL CHECK(role IN ('cashier','kitchen','bar','manager')), expiresAt TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS suppliers (id TEXT PRIMARY KEY, name TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS supplies (id TEXT PRIMARY KEY, name TEXT NOT NULL, unit TEXT NOT NULL, minimum INTEGER NOT NULL, supplierId TEXT NOT NULL REFERENCES suppliers);
     CREATE TABLE IF NOT EXISTS products (id TEXT PRIMARY KEY, name TEXT NOT NULL, price INTEGER NOT NULL, station TEXT NOT NULL);
@@ -24,6 +26,7 @@ export function openDatabase(path = process.env.LOCOTOS_DB || "data/locotos.sqli
     CREATE TABLE IF NOT EXISTS historical_orders (id TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS historical_waste (id TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS purchase_proposals (id TEXT PRIMARY KEY, stateVersion INTEGER NOT NULL, method TEXT NOT NULL, data TEXT NOT NULL, approvedAt TEXT, approvedBy TEXT);
+    CREATE TABLE IF NOT EXISTS supplier_dispatches (proposalId TEXT NOT NULL REFERENCES purchase_proposals, supplierId TEXT NOT NULL REFERENCES suppliers, sentAt TEXT NOT NULL, PRIMARY KEY(proposalId,supplierId));
     CREATE TABLE IF NOT EXISTS purchase_receipts (proposalId TEXT PRIMARY KEY REFERENCES purchase_proposals, idempotencyKey TEXT NOT NULL UNIQUE, lines TEXT NOT NULL, at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS ai_runs (id INTEGER PRIMARY KEY, provider TEXT NOT NULL, model TEXT NOT NULL, inputTokens INTEGER NOT NULL, outputTokens INTEGER NOT NULL, latency INTEGER NOT NULL, outcome TEXT NOT NULL);
   `);
@@ -52,21 +55,24 @@ export function openDatabase(path = process.env.LOCOTOS_DB || "data/locotos.sqli
 
 export type Db = ReturnType<typeof openDatabase>;
 
-export function version(db: Db) {
-  return db.prepare<[], number>("SELECT version FROM app_state WHERE id=1").pluck().get()!;
+export async function version(db: Store) {
+  return (await db.prepare<[], number>("SELECT version FROM app_state WHERE id=1").pluck().get())!;
 }
 
-export function bumpVersion(db: Db) {
-  return db.prepare<[], number>("UPDATE app_state SET version=version+1 WHERE id=1 RETURNING version").pluck().get()!;
+export async function bumpVersion(db: Store) {
+  return (await db.prepare<[], number>("UPDATE app_state SET version=version+1 WHERE id=1 RETURNING version").pluck().get())!;
 }
 
+export const businessDate = () => new Date().toLocaleDateString("sv-SE",{ timeZone:"America/La_Paz" });
+export const quoteOrder = (db: Store) => db.dialect === "postgres" ? "quoteOrder" : "rowid";
 type Stock = Omit<typeof supplies[number], "unitCost"> & { onHand: number; quoteId: string | null; unitCost: number | null };
-export function stock(db: Db) {
-  return db.prepare<[], Stock>(`
+export function stock(db: Store) {
+  const order = quoteOrder(db);
+  return db.prepare<[string], Stock>(`
     SELECT s.*, inv.qty AS opening, inv.qty + COALESCE(m.delta,0) AS onHand, q.id AS quoteId, q.unitCost
     FROM supplies s JOIN inventory_snapshot inv ON inv.supplyId=s.id
     LEFT JOIN (SELECT supplyId,SUM(delta) delta FROM stock_movements GROUP BY supplyId) m ON m.supplyId=s.id
-    LEFT JOIN quotes q ON q.rowid=(SELECT rowid FROM quotes WHERE supplyId=s.id AND (source='seed' OR effectiveAt<=date('now','-4 hours')) ORDER BY effectiveAt DESC,rowid DESC LIMIT 1)
+    LEFT JOIN quotes q ON q.${order}=(SELECT ${order} FROM quotes WHERE supplyId=s.id AND (source='seed' OR effectiveAt<=?) ORDER BY effectiveAt DESC,${order} DESC LIMIT 1)
     ORDER BY s.id
-  `).all();
+  `).all(businessDate());
 }

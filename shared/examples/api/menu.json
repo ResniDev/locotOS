@@ -47,7 +47,19 @@
             "supplyId": "INS-10",
             "qty": 35
           }
-        ]
+        ],
+        "availability": {
+          "table": {
+            "portions": 17,
+            "limitingSupplyId": "INS-01",
+            "onHand": 2500
+          },
+          "takeaway": {
+            "portions": 17,
+            "limitingSupplyId": "INS-01",
+            "onHand": 2500
+          }
+        }
       },
       {
         "id": "PROD-02",
@@ -91,7 +103,19 @@
             "supplyId": "INS-10",
             "qty": 40
           }
-        ]
+        ],
+        "availability": {
+          "table": {
+            "portions": 12,
+            "limitingSupplyId": "INS-01",
+            "onHand": 2500
+          },
+          "takeaway": {
+            "portions": 12,
+            "limitingSupplyId": "INS-01",
+            "onHand": 2500
+          }
+        }
       },
       {
         "id": "PROD-03",
@@ -139,7 +163,19 @@
             "supplyId": "INS-10",
             "qty": 25
           }
-        ]
+        ],
+        "availability": {
+          "table": {
+            "portions": 22,
+            "limitingSupplyId": "INS-01",
+            "onHand": 2500
+          },
+          "takeaway": {
+            "portions": 22,
+            "limitingSupplyId": "INS-01",
+            "onHand": 2500
+          }
+        }
       },
       {
         "id": "PROD-04",
@@ -151,7 +187,19 @@
             "supplyId": "INS-11",
             "qty": 500
           }
-        ]
+        ],
+        "availability": {
+          "table": {
+            "portions": 7,
+            "limitingSupplyId": "INS-11",
+            "onHand": 3500
+          },
+          "takeaway": {
+            "portions": 7,
+            "limitingSupplyId": "INS-11",
+            "onHand": 3500
+          }
+        }
       },
       {
         "id": "PROD-05",
@@ -163,7 +211,19 @@
             "supplyId": "INS-12",
             "qty": 1
           }
-        ]
+        ],
+        "availability": {
+          "table": {
+            "portions": 48,
+            "limitingSupplyId": "INS-12",
+            "onHand": 48
+          },
+          "takeaway": {
+            "portions": 48,
+            "limitingSupplyId": "INS-12",
+            "onHand": 48
+          }
+        }
       }
     ]
   }
