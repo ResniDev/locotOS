@@ -44,27 +44,34 @@ const toolList = Object.entries(tools).map(([name,schema]) => ({
   name, description: name.replaceAll("_"," "), input_schema: z.toJSONSchema(schema),
 }));
 const responseShape = z.object({
-  content:z.array(z.object({type:z.string(),name:z.string().optional(),input:z.unknown().optional()})),
-  usage:z.object({input_tokens:z.int().nonnegative(),output_tokens:z.int().nonnegative()}),
+  choices:z.array(z.object({message:z.object({tool_calls:z.array(z.object({function:z.object({name:z.string(),arguments:z.string()})})).optional()})})).min(1),
+  usage:z.object({prompt_tokens:z.int().nonnegative(),completion_tokens:z.int().nonnegative()}),
 });
 
 type ToolDefinition = { name:string; description:string; input_schema:unknown };
 type Image = { mediaType:string; data:string };
 
-export async function claude(prompt: string, context: unknown, definitions:ToolDefinition[] = toolList, image?:Image): Promise<ProviderResult> {
-  const key = process.env.ANTHROPIC_API_KEY;
-  if (!key) throw new Error("Claude is not configured");
-  const model = process.env.ANTHROPIC_MODEL ?? "claude-haiku-5-5";
-  const response = await fetch("https://api.anthropic.com/v1/messages",{
-    method:"POST", headers:{"content-type":"application/json","anthropic-version":"2023-06-01","x-api-key":key},
+export const openaiModel = () => process.env.OPENAI_MODEL ?? "gpt-4.1-mini";
+
+export async function openai(prompt: string, context: unknown, definitions:ToolDefinition[] = toolList, image?:Image): Promise<ProviderResult> {
+  const key = process.env.OPENAI_API_KEY;
+  if (!key) throw new Error("OpenAI is not configured");
+  const model = openaiModel();
+  const text = JSON.stringify(context);
+  const response = await fetch("https://api.openai.com/v1/chat/completions",{
+    method:"POST", headers:{"content-type":"application/json",authorization:`Bearer ${key}`},
     signal:AbortSignal.timeout(8000),
-    body:JSON.stringify({ model,system:prompt,max_tokens:768,tools:definitions,tool_choice:{type:"any",disable_parallel_tool_use:true},
-      messages:[{role:"user",content:image ? [{ type:"image",source:{type:"base64",media_type:image.mediaType,data:image.data} },{type:"text",text:JSON.stringify(context)}] : JSON.stringify(context)}] }),
+    body:JSON.stringify({ model,max_completion_tokens:768,parallel_tool_calls:false,tool_choice:"required",
+      tools:definitions.map(({name,description,input_schema}) => ({type:"function",function:{name,description,parameters:input_schema}})),
+      messages:[{role:"system",content:prompt},{role:"user",content:image ? [{type:"image_url",image_url:{url:`data:${image.mediaType};base64,${image.data}`}},{type:"text",text}] : text}] }),
   });
-  if (!response.ok) throw new Error("Claude request failed");
-  const {content,usage} = responseShape.parse(await response.json());
-  const blocks = content.filter(block => block.type === "tool_use");
-  return { call:blocks.length === 1 ? blocks[0] : null, provider:"claude",model,inputTokens:usage.input_tokens,outputTokens:usage.output_tokens };
+  if (!response.ok) throw new Error("OpenAI request failed");
+  const {choices,usage} = responseShape.parse(await response.json());
+  const calls = choices[0].message.tool_calls ?? [];
+  let call:unknown = null;
+  // Malformed arguments count as a schema failure the caller retries, not as the provider being down.
+  if (calls.length === 1) try { call = {name:calls[0].function.name,input:JSON.parse(calls[0].function.arguments)}; } catch { call = null; }
+  return { call,provider:"openai",model,inputTokens:usage.prompt_tokens,outputTokens:usage.completion_tokens };
 }
 
 export async function ollama(prompt: string, context: unknown, schema: object = z.toJSONSchema(call), image?:Image): Promise<ProviderResult> {
@@ -139,13 +146,13 @@ export function explainPricing(language:"es"|"en", result:PricingResult) {
 }
 
 export function configuredProviders() {
-  return (process.env.AI_PROVIDERS ?? (process.env.ANTHROPIC_API_KEY ? "claude" : "none")).split(",").map(name=>name.trim());
+  return (process.env.AI_PROVIDERS ?? (process.env.OPENAI_API_KEY ? "openai" : "none")).split(",").map(name=>name.trim());
 }
 
 export function createAssistant(db: Store, override?: Provider) {
   const conversations = new Map<string,Conversation>();
   const configured = configuredProviders();
-  const providers = override ? [override] : configured.flatMap<Provider>(name => name === "claude" ? [claude] : name === "ollama" ? [ollama] : []);
+  const providers = override ? [override] : configured.flatMap<Provider>(name => name === "openai" ? [openai] : name === "ollama" ? [ollama] : []);
   const log = (metrics: ProviderResult | undefined, start:number, outcome:string) => db.prepare("INSERT INTO ai_runs(provider,model,inputTokens,outputTokens,latency,outcome) VALUES(?,?,?,?,?,?)")
     .run(metrics?.provider ?? "none",metrics?.model ?? "",metrics?.inputTokens ?? 0,metrics?.outputTokens ?? 0,Math.round(performance.now()-start),outcome);
   return async (raw:unknown, owner:string) => {
@@ -179,7 +186,7 @@ export function createAssistant(db: Store, override?: Provider) {
         for (let attempt=0; attempt<2; attempt++) {
           start = performance.now();
           try { metrics = await provider(purchasePrompt,context); }
-          catch { await log({call:null,provider:provider.name,model:provider === claude ? process.env.ANTHROPIC_MODEL ?? "claude-haiku-5-5" : process.env.OLLAMA_MODEL ?? "qwen2.5:7b-instruct",inputTokens:0,outputTokens:0},start,"provider_error"); break; }
+          catch { await log({call:null,provider:provider.name,model:provider === openai ? openaiModel() : process.env.OLLAMA_MODEL ?? "qwen2.5:7b-instruct",inputTokens:0,outputTokens:0},start,"provider_error"); break; }
           const parsed = call.safeParse(metrics.call);
           if (parsed.success) { output = parsed.data; break; }
           await log(metrics,start,"schema_failure");

@@ -327,15 +327,15 @@ test("quote capture resolves aliases, flags suspect prices, and never applies dr
 
 
 test("provider chain falls back to the local model and then to the form", async () => {
-  vi.stubEnv("AI_PROVIDERS","claude,ollama");
-  vi.stubEnv("ANTHROPIC_API_KEY","fixture-not-a-real-key");
+  vi.stubEnv("AI_PROVIDERS","openai,ollama");
+  vi.stubEnv("OPENAI_API_KEY","fixture-not-a-real-key");
   const fetchReal = globalThis.fetch;
   const providers: string[] = [];
   let localAvailable = true;
   const spy = vi.spyOn(globalThis,"fetch").mockImplementation(async (input,init) => {
     const url = new URL(String(input));
-    if (url.host === "api.anthropic.com") {
-      providers.push("claude");
+    if (url.host === "api.openai.com") {
+      providers.push("openai");
       throw new Error("Cloud connection unavailable");
     }
     if (url.host === "127.0.0.1:11434") {
@@ -356,14 +356,45 @@ test("provider chain falls back to the local model and then to the form", async 
       method:"POST",headers:{cookie},body:JSON.stringify({text:"Six juices for table service with 80 Bs. Stock can finish below minimum.",conversationId}),
     })).json();
     const connectivity = async () => (await app.request("/api/connectivity",{headers:{cookie}})).json();
-    expect(await connectivity()).toEqual({providers:["claude","ollama"],cloud:"unknown",local:"unknown"});
+    expect(await connectivity()).toEqual({providers:["openai","ollama"],cloud:"unknown",local:"unknown"});
     const local = await send();
     expect(local).toMatchObject({kind:"result",provider:"ollama",result:{total:0}});
     expect(await connectivity()).toMatchObject({cloud:"unreachable",local:"reachable"});
     localAvailable = false;
     expect(await send(local.conversationId)).toMatchObject({kind:"fallback",method:"form",fields:{budgetBs:"80",endAboveMinimum:false}});
     expect(await connectivity()).toMatchObject({cloud:"unreachable",local:"unreachable"});
-    expect(providers).toEqual(["claude","ollama","claude","ollama"]);
+    expect(providers).toEqual(["openai","ollama","openai","ollama"]);
+  } finally {
+    spy.mockRestore();
+    vi.unstubAllEnvs();
+  }
+});
+
+test("OpenAI tool calls drive the assistant and record the request it was sent", async () => {
+  vi.stubEnv("AI_PROVIDERS","openai");
+  vi.stubEnv("OPENAI_API_KEY","fixture-not-a-real-key");
+  const fetchReal = globalThis.fetch;
+  let sent: { headers:Headers; body:{ tool_choice:string; parallel_tool_calls:boolean; tools:{ type:string; function:{ name:string } }[] } } | undefined;
+  const spy = vi.spyOn(globalThis,"fetch").mockImplementation(async (input,init) => {
+    if (new URL(String(input)).host !== "api.openai.com") return fetchReal(input,init);
+    sent = { headers:new Headers(init?.headers), body:JSON.parse(String(init?.body)) };
+    return Response.json({ choices:[{ message:{ tool_calls:[{ function:{ name:"submit_purchase_intent", arguments:JSON.stringify({
+      locale:"en",batch:{items:[{productId:"PROD-04",qty:6,mode:"table"}]},budgetBs:"80",endAboveMinimum:false,keepRecipes:true,keepPrices:true,
+    }) } }] } }], usage:{ prompt_tokens:120, completion_tokens:30 } });
+  });
+  try {
+    const app = createApp(db);
+    const login = await app.request("/api/session",{method:"POST",body:JSON.stringify({role:"manager",pin:demoPins.manager})});
+    const cookie = login.headers.get("set-cookie")!.split(";")[0];
+    const reply = await (await app.request("/api/assistant/messages",{
+      method:"POST",headers:{cookie},body:JSON.stringify({text:"Six juices for table service with 80 Bs. Stock can finish below minimum."}),
+    })).json();
+    expect(reply).toMatchObject({kind:"result",provider:"openai",result:{total:0}});
+    expect(sent?.headers.get("authorization")).toBe("Bearer fixture-not-a-real-key");
+    expect(sent?.body).toMatchObject({tool_choice:"required",parallel_tool_calls:false});
+    expect(sent?.body.tools.map(tool => tool.function.name)).toContain("submit_purchase_intent");
+    expect(db.prepare("SELECT provider,model,inputTokens,outputTokens,outcome FROM ai_runs").all())
+      .toEqual([{provider:"openai",model:"gpt-4.1-mini",inputTokens:120,outputTokens:30,outcome:"intent"}]);
   } finally {
     spy.mockRestore();
     vi.unstubAllEnvs();

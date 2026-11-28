@@ -3,7 +3,7 @@ import { normalizeQuote } from "../../shared/money.js";
 import { aliases,suppliers,supplies,products } from "../../shared/seed.js";
 import { stock } from "../db.js";
 import type { Store } from "../store.js";
-import { claude,configuredProviders,ollama,type ProviderResult } from "./assistant.js";
+import { openai,configuredProviders,ollama,type ProviderResult } from "./assistant.js";
 import { quotePrompt } from "./prompts/quote.js";
 
 export const captureRequest = z.object({
@@ -30,7 +30,7 @@ const units = {
   "Bs/L":{base:"ml",divisor:1000,unit:"Bs/ml"}, "Bs/ml":{base:"ml",divisor:1,unit:"Bs/ml"},
   "Bs/unid":{base:"unid",divisor:1,unit:"Bs/unid"}, "Bs/docena":{base:"unid",divisor:12,unit:"Bs/unid"},
 };
-export function createQuoteCapture(db:Store, extract?:typeof claude) {
+export function createQuoteCapture(db:Store, extract?:typeof openai) {
   return async (raw:unknown) => {
     const input = captureRequest.parse(raw);
     const start = performance.now();
@@ -44,7 +44,7 @@ export function createQuoteCapture(db:Store, extract?:typeof claude) {
       for (const provider of extract ? ["override"] : configuredProviders()) {
         try {
           if (provider === "ollama") metrics = await ollama(quotePrompt,context,z.toJSONSchema(schema),input.image);
-          else if (provider === "claude" || provider === "override") metrics = await (extract ?? claude)(quotePrompt,context,tools,input.image);
+          else if (provider === "openai" || provider === "override") metrics = await (extract ?? openai)(quotePrompt,context,tools,input.image);
           else continue;
           const parsed = schema.safeParse(metrics.call);
           if (parsed.success) { result = parsed.data; break; }

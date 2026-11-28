@@ -13,20 +13,20 @@ const readJson = (relative:string) => JSON.parse(readFileSync(new URL(relative,i
 const cases:Case[] = readJson("../evals/cases/golden.json");
 const fixture = readJson("../shared/examples/scenario.expected.json");
 const flag = (name:string) => process.argv.find(arg=>arg.startsWith(`--${name}=`))?.split("=").slice(1).join("=");
-const provider = flag("provider") ?? "claude";
-if (provider !== "claude" && provider !== "ollama") throw new Error("Use --provider=claude or --provider=ollama");
-if (provider === "claude" && !process.env.ANTHROPIC_API_KEY) throw new Error("Set ANTHROPIC_API_KEY before running the cloud evaluation");
-const model = flag("model") ?? (provider === "claude" ? "claude-haiku-5-5" : "qwen2.5:7b-instruct");
+const provider = flag("provider") ?? "openai";
+if (provider !== "openai" && provider !== "ollama") throw new Error("Use --provider=openai or --provider=ollama");
+if (provider === "openai" && !process.env.OPENAI_API_KEY) throw new Error("Set OPENAI_API_KEY before running the cloud evaluation");
+const model = flag("model") ?? (provider === "openai" ? "gpt-4.1-mini" : "qwen2.5:7b-instruct");
 const inputRate = flag("input-per-million");
 const outputRate = flag("output-per-million");
 const pricingSource = flag("pricing-source");
 const pricingDate = flag("pricing-date");
-if (provider === "claude" && (!inputRate || !outputRate || !pricingSource || !pricingDate ||
+if (provider === "openai" && (!inputRate || !outputRate || !pricingSource || !pricingDate ||
     ![inputRate,outputRate].every(rate=>Number.isFinite(Number(rate)) && Number(rate)>=0))) {
   throw new Error("Provide published --input-per-million, --output-per-million, --pricing-source, and --pricing-date");
 }
 process.env.AI_PROVIDERS = provider;
-process.env[provider === "claude" ? "ANTHROPIC_MODEL" : "OLLAMA_MODEL"] = model;
+process.env[provider === "openai" ? "OPENAI_MODEL" : "OLLAMA_MODEL"] = model;
 const db = openDatabase(":memory:");
 const app = createApp(db);
 const cookies = new Map<Role,string>();
@@ -95,7 +95,7 @@ try {
     schemaFailures:runs.filter(run=>run.outcome==="schema_failure").length,
     groundingFailures:runs.filter(run=>run.outcome==="grounding_fail").length,
     p50ms:p(.50),p95ms:p(.95),inputTokens,outputTokens,
-    estimatedUsd:provider === "claude" ? (inputTokens*Number(inputRate)+outputTokens*Number(outputRate))/1_000_000 : null,
+    estimatedUsd:provider === "openai" ? (inputTokens*Number(inputRate)+outputTokens*Number(outputRate))/1_000_000 : null,
   };
   const date = new Date().toISOString().slice(0,10);
   const sha = execFileSync("git",["rev-parse","--short","HEAD"],{encoding:"utf8"}).trim();

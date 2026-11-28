@@ -470,7 +470,7 @@ export function createApp(
     // Read from logged model calls instead of probing, so the indicator itself never sends traffic to a provider.
     const last = (name:string) => db.prepare<[string], string>("SELECT outcome FROM ai_runs WHERE provider=? ORDER BY id DESC LIMIT 1").pluck().get(name);
     const status = async (name:string) => { const outcome = await last(name); return outcome === undefined ? "unknown" : outcome === "provider_error" ? "unreachable" : "reachable"; };
-    return c.json({ providers:configuredProviders().filter(name => name === "claude" || name === "ollama"), cloud:await status("claude"), local:await status("ollama") });
+    return c.json({ providers:configuredProviders().filter(name => name === "openai" || name === "ollama"), cloud:await status("openai"), local:await status("ollama") });
   });
   const capture = createQuoteCapture(db,provider);
   app.post("/api/quote-capture", async c => {
