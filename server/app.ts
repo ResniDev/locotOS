@@ -83,7 +83,13 @@ export function createApp(
     const role = token && await findSession.get(sessionHash(token),new Date().toISOString());
     if (!role) throw new ApiError(401,"UNAUTHENTICATED","Sign in to continue");
     c.set("role",role);
-    await next();
+    try {
+      await next();
+    } catch (error) {
+      // Manually constructed Zod errors need wrapping for Hono's native Error handler.
+      if (error instanceof z.ZodError) return validation("Invalid input",error.issues);
+      throw error;
+    }
   });
   app.get("/api/session", c => c.json({ role: c.get("role") }));
 
