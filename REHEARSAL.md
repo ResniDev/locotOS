@@ -40,7 +40,32 @@ Run each case twice on the demo devices. Record the local date, commit and any w
 11. Change an active quote between proposal and approval. Expect `STALE_INPUTS` and a recalculated proposal to review.
 12. Submit the same receipt twice. Stock should increase once.
 
+### Set up the last-portion race (case 3)
+
+Start a separate rehearsal at `opening`. At a cashier, accept one table order with one classic silpancho, ten specials and two trancapechos. The order uses `140 + 10 × 200 + 2 × 110 = 2,360 g` of beef. Open the manager's beef ledger and check for 140 g remaining. Put one classic in each cashier's cart before either cashier presses Confirm. Submit together and record both screens, the accepted order number and the closing ledger balance. If one cashier sees the sold-out badge before submitting, record that outcome and repeat the setup to exercise a server-side race.
+
+### Demo-device results
+
+For each run, record the date, commit, local changes, devices and network above its results. Enter pass or fail, elapsed time and what each operator saw. For a failure, link the issue or fix. A dash means the device run has no recorded result.
+
+| Case | First run | Second run |
+|---|---|---|
+| 1. Full scenario and balances | — | — |
+| 2. Simultaneous official orders | — | — |
+| 3. Last portion | — | — |
+| 4. Shortage rollback | — | — |
+| 5. Double-click | — | — |
+| 6. Cashier disconnect after Confirm | — | — |
+| 7. Wrong station | — | — |
+| 8. Station reconnect | — | — |
+| 9. Internet disconnected, LAN available | — | — |
+| 10. Server restart | — | — |
+| 11. Quote changed before approval | — | — |
+| 12. Duplicate receipt | — | — |
+
 ## Local verification log
+
+- On 2026-11-28 using the application code at `34a1917`, the case 3 setup order returned HTTP 201 against an in-memory SQLite database and left 140 g in the beef ledger. Two signed-in cashier sessions submitted one classic each through the app's request handler. One returned HTTP 201, the other HTTP 409 with `INSUFFICIENT_STOCK`, and the ledger ended at 0 g. The device run still needs to verify the losing cashier's cart.
 
 - 2026-11-28, base commit `d6c3585` with checkpoint and menu changes. All five checkpoint commands completed using an isolated database. The approval checkpoint contained three sales totaling 504 Bs, six ready tickets, one approved proposal, and zero receipts. The HTTP scenario suite passed.
 - On the same date and revision, Chrome ran two independent cashier sessions plus kitchen, bar, and manager on one machine. The cashier accepted the three scenario orders. Manager showed 504 Bs, 440 g of beef, and two low-stock alerts. The second cashier's stock badges updated in 0.05 s after the third sale, blocked a four-portion entry when three remained, and disabled an item after it sold out. Kitchen and bar both readied PED-101 and the cashier saw the delivery action.

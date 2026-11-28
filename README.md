@@ -46,6 +46,18 @@ Application tables live in the private `locotos` schema with row-level security.
 
 Without a model, the manual purchase and quote forms are available. Set `ANTHROPIC_API_KEY` in the server environment to enable Claude. Set `ANTHROPIC_MODEL` to override the configured model. The purchase assistant can also use a running Ollama instance at `127.0.0.1:11434`. Set `AI_PROVIDERS=claude,ollama` for cloud followed by local fallback, and `OLLAMA_MODEL` to select an installed model. The default local model is `qwen2.5:7b-instruct`.
 
+For the local purchase demo, install and warm up `qwen2.5:3b` shortly before starting locotOS. The first load can take longer than the assistant's response deadline on a CPU-only laptop.
+
+```powershell
+ollama pull qwen2.5:3b
+ollama run qwen2.5:3b "Reply with OK."
+$env:AI_PROVIDERS = "ollama"
+$env:OLLAMA_MODEL = "qwen2.5:3b"
+npm run demo
+```
+
+In Bash, launch with `AI_PROVIDERS=ollama OLLAMA_MODEL=qwen2.5:3b npm run demo` after warming up the model. Ollama on the demo laptop serves the local app. The Vercel preview needs its own cloud provider configuration.
+
 The following supplier message is synthetic and can be pasted into quote capture for the demo.
 
 > Buenas tardes, le aviso que desde hoy el kilo de filete para silpancho está a 56 Bs. Saludos, Frigorífico del Valle
@@ -62,7 +74,7 @@ Purchase and quote prompts live in the [server AI modules](server/ai/). The oper
 - [Impact calculations and judge questions](IMPACT.md).
 - [AI use declaration](AI_DECLARATION.md) and [responsible AI notes](RESPONSIBLE_AI.md).
 
-Screenshots from the local demo fixture show [remaining portions](docs/submission/screenshots/01-cashier-remaining-portions.png), [the bar handoff alert](docs/submission/screenshots/02-bar-handoff-ped-101.png), [the beef ledger](docs/submission/screenshots/03-beef-ledger.png), [the purchase form](docs/submission/screenshots/04-purchase-form-108-72-bs.png), and [approved supplier orders](docs/submission/screenshots/05-approved-supplier-orders.png).
+Screenshots from the local demo fixture show [the beef quote and projected margins](docs/submission/screenshots/00-opening-beef-quote.png), [remaining portions](docs/submission/screenshots/01-cashier-remaining-portions.png), [the bar handoff alert](docs/submission/screenshots/02-bar-handoff-ped-101.png), [the beef ledger](docs/submission/screenshots/03-beef-ledger.png), [the purchase form](docs/submission/screenshots/04-purchase-form-108-72-bs.png), and [approved supplier orders](docs/submission/screenshots/05-approved-supplier-orders.png).
 
 The backup video and full timed rehearsal records are pending.
 
