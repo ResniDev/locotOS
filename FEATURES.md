@@ -39,6 +39,17 @@ All features below are planned. Use the figures in the [live scenario](CONTEXT.m
 | The manager asks how to recover margin. | "Keep my margin" triggers a question showing both readings: same Bs per dish or same percentage. Results are advisory and never change menu prices. | [#18](https://github.com/ResniDev/locotOS/issues/18) |
 | Staff watch an order in progress. | Tickets show elapsed time. When the kitchen finishes while drinks are pending, the cashier and bar see the gap. | [#19](https://github.com/ResniDev/locotOS/issues/19) |
 
+## Fixed-camera table monitoring
+
+These priorities apply to the dining-room extension.
+
+| Priority | Operator action and acceptance check | Task |
+|---|---|---|
+| P0 | The manager maps the seats to table IDs and captures an empty reference. A fixed camera supplies local occupancy estimates for multiple tables, including an unknown state when evidence is unreliable. | [#27](https://github.com/ResniDev/locotOS/issues/27) |
+| P0 | The cashier sees an unacknowledged occupied table after 90 seconds and can confirm a visit. Matched dine-in orders suppress the prompt. Stale observations expire. | [#28](https://github.com/ResniDev/locotOS/issues/28) |
+| P1 | A tester runs the synthetic camera workflow, checks that rehearsal data stays out of live service, and measures the cost of processing each frame. | [#29](https://github.com/ResniDev/locotOS/issues/29) |
+| P1 | Restaurant staff compare predictions with timed observations during a representative shift, including bags, occlusion and lighting changes. Field results are pending. | [#30](https://github.com/ResniDev/locotOS/issues/30) |
+
 ## Purchase recommendation acceptance case
 
 > I want to repeat those three orders with the same service modes. I have 80 Bs. Keep recipes and selling prices fixed. Stock can finish below its minimum.

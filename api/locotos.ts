@@ -6,7 +6,7 @@ async function openApp() {
   const url = process.env.LOCOTOS_DATABASE_URL;
   if (!url) throw new Error("LOCOTOS_DATABASE_URL is required for the hosted app.");
   const { store } = await openSupabasePostgres(url);
-  return createApp(store, undefined, { secureSessionCookie: true });
+  return createApp(store, undefined, { secureSessionCookie: true, enableTableMonitor: false });
 }
 
 let app: ReturnType<typeof openApp> | undefined;

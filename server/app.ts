@@ -13,6 +13,7 @@ import { pricingScenarios, quoteCosts, recipeCost } from "./pricing.js";
 
 import { createQuoteCapture } from "./ai/quotes.js";
 import { configuredProviders, createAssistant, type ProviderResult } from "./ai/assistant.js";
+import { confirmationRequest, createTableMonitor, monitorSource, observationRequest, salesTableNumber } from "./table-monitor.js";
 
 export const demoPins = { cashier: "1001", kitchen: "1002", bar: "1003", manager: "1004" };
 const demoSessionSeconds = 12 * 60 * 60;
@@ -28,7 +29,7 @@ class ApiError extends Error {
 export function createApp(
   database: Db | Store = openDatabase(),
   provider?: (prompt: string, context: unknown) => Promise<ProviderResult>,
-  { secureSessionCookie = false } = {},
+  { secureSessionCookie = false, enableTableMonitor = true } = {},
 ) {
   const db = database instanceof Store ? database : sqliteStore(database);
   const app = new Hono<{ Variables: { role: contract.Role } }>();
@@ -85,6 +86,62 @@ export function createApp(
     await next();
   });
   app.get("/api/session", c => c.json({ role: c.get("role") }));
+
+  const tableMonitor = createTableMonitor();
+  async function tableSnapshot(source: z.infer<typeof monitorSource>) {
+    const snapshot = tableMonitor.snapshot(source);
+    if (source === "demo") return snapshot;
+    const numbers = [...new Set(snapshot.tables.flatMap(table => {
+      const number = salesTableNumber(table.id);
+      return table.reminderDue && number !== undefined ? [number] : [];
+    }))];
+    if (!numbers.length) return snapshot;
+    const orders = await db.prepare<number[], { tableNumber: number; openCount: number; latestAt: string }>(`
+      SELECT tableNumber AS "tableNumber", SUM(CASE WHEN deliveredAt IS NULL THEN 1 ELSE 0 END) AS "openCount",
+        MAX(at) AS "latestAt"
+      FROM sales WHERE mode='table' AND tableNumber IN (${numbers.map(() => "?").join(",")}) GROUP BY tableNumber
+    `).all(...numbers);
+    const matchingOrders = new Map(orders.map(order => [
+      order.tableNumber, { open: Number(order.openCount) > 0, latestAt: Date.parse(order.latestAt) },
+    ]));
+    return {
+      ...snapshot,
+      tables: snapshot.tables.map(table => {
+        const order = matchingOrders.get(salesTableNumber(table.id) ?? 0);
+        if (table.reminderDue && table.stateSince && order && (order.open || order.latestAt >= Date.parse(table.stateSince))) {
+          return { ...table, reminderDue: false, reminderSince: null };
+        }
+        return table;
+      }),
+    };
+  }
+  app.use("/api/table-monitor/*", async (c, next) => {
+    requireRole(c.get("role"), "cashier", "manager");
+    c.header("Cache-Control", "no-store");
+    if (!enableTableMonitor) throw new ApiError(503, "UNAVAILABLE", "Table monitoring requires a running restaurant server");
+    await next();
+  });
+  app.get("/api/table-monitor", async c => {
+    const source = monitorSource.parse(c.req.query("source") ?? "live");
+    return c.json(await tableSnapshot(source));
+  });
+  app.post("/api/table-monitor/observations", async c => {
+    requireRole(c.get("role"), "manager");
+    const request = observationRequest.parse(await json(c.req));
+    const publisher = sessionHash(`${getCookie(c, "locotos")}:${request.publisherId ?? ""}`);
+    if (!tableMonitor.observe(request, publisher)) {
+      throw new ApiError(409, "INVALID_TRANSITION", "Another device is publishing observations for this feed");
+    }
+    return c.json(await tableSnapshot(request.source));
+  });
+  app.post("/api/table-monitor/confirm", async c => {
+    const request = confirmationRequest.parse(await json(c.req));
+    const result = tableMonitor.confirm(request);
+    if (result === "missing") return notFound("Table not found");
+    if (result === "changed") throw new ApiError(409, "INVALID_TRANSITION", "The table's occupancy changed before confirmation");
+    return c.json(await tableSnapshot(request.source));
+  });
+
   app.get("/api/menu", async c => {
     const balances = new Map((await stock(db)).map(supply => [supply.id, supply.onHand]));
     return c.json({
@@ -109,7 +166,7 @@ export function createApp(
     return {
       ...(sale as object),
       lines: await db.prepare("SELECT productId,qty,price,cost FROM sale_lines WHERE saleNumber=? ORDER BY id").all(number),
-      tickets: await db.prepare("SELECT id,station,status FROM tickets WHERE saleNumber=? ORDER BY id").all(number),
+      tickets: await db.prepare("SELECT id,station,status,readyAt FROM tickets WHERE saleNumber=? ORDER BY id").all(number),
     };
   })();
 
@@ -185,7 +242,14 @@ export function createApp(
     requireRole(c.get("role"),"kitchen","bar","manager");
     if (c.get("role") !== "manager" && c.get("role") !== station) throw new ApiError(403,"FORBIDDEN_STATION","Choose your station");
     return c.json(await db.transaction(async () => {
-      const tickets = await db.prepare<[string], { saleNumber:number }>(`SELECT t.*,s.mode,s.tableNumber AS "table" FROM tickets t JOIN sales s ON s.number=t.saleNumber WHERE t.station=? AND s.deliveredAt IS NULL ORDER BY t.id`).all(station);
+      const tickets = await db.prepare<[string], { saleNumber:number }>(`
+        SELECT t.*,s.mode,s.tableNumber AS "table",peer.readyAt AS peerReadyAt
+        FROM tickets t
+        JOIN sales s ON s.number=t.saleNumber
+        LEFT JOIN tickets peer ON peer.saleNumber=t.saleNumber AND peer.station<>t.station AND peer.status='ready'
+        WHERE t.station=? AND s.deliveredAt IS NULL
+        ORDER BY CASE WHEN t.status<>'ready' AND peer.readyAt IS NOT NULL THEN 0 ELSE 1 END, t.id
+      `).all(station);
       return Promise.all(tickets.map(async ticket => ({ ...ticket, lines: await db.prepare("SELECT sl.qty,p.name FROM sale_lines sl JOIN products p ON p.id=sl.productId WHERE sl.saleNumber=? AND p.station=? ORDER BY sl.id").all(ticket.saleNumber,station) })));
     })());
   });

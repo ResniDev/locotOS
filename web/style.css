@@ -185,6 +185,11 @@ textarea + button, label:has(textarea) + button { margin-top: .65rem; }
 .ticket ul { padding-left: 1.15rem; line-height: 1.6; }
 .ticket .secondary { width: 100%; margin-top: .5rem; }
 .ticket-status.pending { background: var(--warm); color: var(--ink); }
+.ticket-age { display: inline-block; border-radius: .35rem; padding: .12rem .4rem; }
+.ticket-age.warning, .handoff-notice { background: #ffebc7; color: #654100; }
+.ticket-age.late { background: #fde1dc; color: #841b14; }
+.handoff-notice { display: block; margin: .35rem 0; padding: .32rem .5rem; border-radius: .35rem; font-weight: 650; }
+.sale-timing { display: block; }
 .empty-state { color: var(--muted); }
 
 .manager-workspace > section { margin-top: 1rem; }
