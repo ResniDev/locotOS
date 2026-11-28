@@ -62,6 +62,20 @@ export const saleResponse = z.object({
   lines:z.array(line.extend({price:z.int().nonnegative(),cost:z.int().nonnegative()})),
   tickets:z.array(z.object({id:z.int().positive(),station,status:ticketStatus})),
 });
+export const pricingTarget = z.enum(["keepContributionBs","keepMarginPct","maxIncreaseBs"]);
+export const pricingRequest = z.object({
+  productIds:z.array(z.string()).min(1).max(5), target:pricingTarget,
+  maxIncreaseBs:z.string().regex(/^\d{1,8}(\.\d{1,6})?$/).optional(),
+}).refine(input => input.target !== "maxIncreaseBs" || input.maxIncreaseBs !== undefined, { path:["maxIncreaseBs"], message:"State the maximum increase" });
+const pricingRow = z.object({
+  productId:z.string(), currentPrice:z.int(), previousCost:z.int(), cost:z.int(), price:z.int(), roundedPrice:z.int(),
+  contribution:z.int(), marginTenthsPct:z.int(), previousContribution:z.int(), previousMarginTenthsPct:z.int(),
+  soldInBatch:z.int().nonnegative(), recovery:z.int(),
+});
+export const pricingResult = z.object({
+  target:pricingTarget, rows:z.array(pricingRow), batchLoss:z.int(), recovery:z.int(), assumptions:z.array(z.string()),
+});
+export type PricingResult = z.infer<typeof pricingResult>;
 export const assistantRequest = z.object({ conversationId: z.string().optional(), text: z.string().min(1).max(10000) });
 export type Role = z.infer<typeof role>;
 export type TicketStatus = z.infer<typeof ticketStatus>;

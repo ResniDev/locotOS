@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { assistantRequest, line, mode, purchaseRequest, type Batch } from "../../shared/contract.js";
+import { assistantRequest, line, mode, pricingTarget, purchaseRequest, type Batch, type PricingResult } from "../../shared/contract.js";
 import { formatBs } from "../../shared/money.js";
 import { products, supplies } from "../../shared/seed.js";
 import type { PurchaseResult } from "../../shared/contract.js";
 import type { Db } from "../db.js";
 import { batchFromOrders, calculatePurchase, requirements } from "../purchase.js";
+import { pricingScenarios } from "../pricing.js";
 import { purchasePrompt } from "./prompts/purchase.js";
 
 const locale = z.enum(["es","en"]);
@@ -20,13 +21,18 @@ const intent = z.object({
   keepRecipes: z.boolean(),
   keepPrices: z.boolean(),
 });
+const pricingIntent = z.object({
+  locale, productIds:z.array(z.string()).max(5), target:pricingTarget.nullable(), maxIncreaseBs:purchaseRequest.shape.budgetBs,
+});
 const tools = {
   submit_purchase_intent: intent,
+  submit_pricing_intent: pricingIntent,
   ask_clarification: z.object({ locale, question:z.string().min(1).max(300), missingFields:z.array(z.enum(["batch","budget","minimum"])).min(1).max(3) }),
   out_of_scope: z.object({ locale, reason:z.string().max(200) }),
 };
 const call = z.discriminatedUnion("name",[
   z.object({name:z.literal("submit_purchase_intent"),input:tools.submit_purchase_intent}),
+  z.object({name:z.literal("submit_pricing_intent"),input:tools.submit_pricing_intent}),
   z.object({name:z.literal("ask_clarification"),input:tools.ask_clarification}),
   z.object({name:z.literal("out_of_scope"),input:tools.out_of_scope}),
 ]);
@@ -80,10 +86,10 @@ export function grounded(question: string, messages: string[]) {
 }
 
 type Fields = { batch: Batch | null; budgetBs:string | null; endAboveMinimum:boolean | null; orderNumbers:number[] | null };
-type Conversation = { owner:string; fields:Fields; messages:string[]; language:"es"|"en"; working:boolean };
+type Conversation = { owner:string; fields:Fields; pricing:string[]; messages:string[]; language:"es"|"en"; working:boolean };
 const questions = {
-  es: { budget:"¿Cuál es tu presupuesto en Bs?", minimum:"¿El inventario puede quedar por debajo del mínimo?", fallback:"El asistente no está disponible. Continúa con el formulario.", scope:"Puedes revisar y aprobar la compra en el formulario." },
-  en: { budget:"What is your budget in Bs?", minimum:"Can stock finish below its minimum?", fallback:"The assistant is unavailable. Continue with the form.", scope:"You can review and approve a purchase in the form." },
+  es: { dishes:"¿Para qué platos quieres calcular el precio?", increase:"¿Cuánto puede subir el precio como máximo, en Bs?", budget:"¿Cuál es tu presupuesto en Bs?", minimum:"¿El inventario puede quedar por debajo del mínimo?", fallback:"El asistente no está disponible. Continúa con el formulario.", scope:"Puedes revisar y aprobar la compra en el formulario." },
+  en: { dishes:"Which dishes should I price?", increase:"What is the most the price can rise, in Bs?", budget:"What is your budget in Bs?", minimum:"Can stock finish below its minimum?", fallback:"The assistant is unavailable. Continue with the form.", scope:"You can review and approve a purchase in the form." },
 };
 
 const list = (items:(string|number)[], and:string) => items.length < 2 ? items.join("") : `${items.slice(0,-1).join(", ")} ${and} ${items.at(-1)}`;
@@ -111,6 +117,27 @@ export function explainResult(language:"es"|"en", result:PurchaseResult, orderNu
   return cost + (es ? ` Con ${formatBs(result.budget)} Bs quedan ${formatBs(result.remaining!)} Bs.` : ` With ${formatBs(result.budget)} Bs, ${formatBs(result.remaining!)} Bs remain.`);
 }
 
+const percent = (tenths:number) => `${(tenths / 10).toFixed(1)}%`;
+const dishName = (id:string) => products.find(p => p.id === id)!.name;
+
+export function pricingQuestion(language:"es"|"en", keepBs:PricingResult, keepPct:PricingResult) {
+  const options = keepBs.rows.map((row,i) => language === "es"
+    ? `${dishName(row.productId)}: ${formatBs(row.previousContribution)} Bs por plato (precio ${formatBs(row.price)} Bs) o ${percent(row.previousMarginTenthsPct)} (precio ${formatBs(keepPct.rows[i].price)} Bs)`
+    : `${dishName(row.productId)}: ${formatBs(row.previousContribution)} Bs per dish (price ${formatBs(row.price)} Bs) or ${percent(row.previousMarginTenthsPct)} (price ${formatBs(keepPct.rows[i].price)} Bs)`);
+  return (language === "es" ? "¿Quieres mantener los mismos Bs por plato o el mismo porcentaje? " : "Do you want to keep the same Bs per dish or the same percentage? ") + options.join("; ") + ".";
+}
+
+export function explainPricing(language:"es"|"en", result:PricingResult) {
+  const es = language === "es";
+  const goal = result.target === "keepContributionBs" ? (es ? "Para mantener los mismos Bs por plato" : "To keep the same Bs per dish")
+    : result.target === "keepMarginPct" ? (es ? "Para mantener el mismo porcentaje de margen" : "To keep the same margin percentage")
+    : (es ? `Subiendo como máximo ${formatBs(result.rows[0].price - result.rows[0].currentPrice)} Bs` : `Raising by at most ${formatBs(result.rows[0].price - result.rows[0].currentPrice)} Bs`);
+  const prices = result.rows.map(row => `${dishName(row.productId)} ${formatBs(row.price)} Bs (${formatBs(row.roundedPrice)} Bs ${es ? "redondeado" : "rounded"})`).join("; ");
+  return es
+    ? `${goal}: ${prices}. Con los platos vendidos hoy se recuperan ${formatBs(result.recovery)} Bs de los ${formatBs(result.batchLoss)} Bs perdidos en el lote. Los precios del menú no cambian.`
+    : `${goal}: ${prices}. With the dishes sold today this recovers ${formatBs(result.recovery)} Bs of the ${formatBs(result.batchLoss)} Bs lost on the batch. Menu prices are unchanged.`;
+}
+
 export function configuredProviders() {
   return (process.env.AI_PROVIDERS ?? (process.env.ANTHROPIC_API_KEY ? "claude" : "none")).split(",").map(name=>name.trim());
 }
@@ -126,7 +153,7 @@ export function createAssistant(db: Db, override?: Provider) {
     const existing = conversationId ? conversations.get(conversationId) : undefined;
     const matched = existing?.owner === owner ? existing : undefined;
     const id = matched ? conversationId! : randomUUID();
-    const current:Conversation = matched ?? { owner, fields:{batch:null,budgetBs:null,endAboveMinimum:null,orderNumbers:null},messages:[],language:"es",working:false };
+    const current:Conversation = matched ?? { owner, fields:{batch:null,budgetBs:null,endAboveMinimum:null,orderNumbers:null},pricing:[],messages:[],language:"es",working:false };
     const reply = (kind:string,message:string,extra:object = {}) => ({ kind,conversationId:id,message,language:current.language,fields:current.fields,...extra });
     if (current.working) return reply("clarification",current.language === "es" ? "Espera la respuesta en curso." : "Wait for the current reply.");
     current.working = true;
@@ -140,7 +167,7 @@ export function createAssistant(db: Db, override?: Provider) {
       const orders = db.prepare<[], { number:number; mode:string; at:string }>("SELECT number,mode,at FROM sales ORDER BY number DESC LIMIT 30").all().map(order => ({
         ...order, lines:db.prepare("SELECT productId,qty FROM sale_lines WHERE saleNumber=? ORDER BY id").all(order.number),
       }));
-      const context = { messages:current.messages, confirmed:current.fields, products:products.map(({id,name})=>({id,name})), orders,
+      const context = { messages:current.messages, confirmed:current.fields, pricingProducts:current.pricing, products:products.map(({id,name})=>({id,name})), orders,
         historicalOrderNumbers:[98,99,100], today:new Date().toLocaleDateString("sv-SE",{timeZone:"America/La_Paz"}) };
       let output:ToolCall | undefined;
       let metrics:ProviderResult | undefined;
@@ -173,6 +200,27 @@ export function createAssistant(db: Db, override?: Provider) {
         log(metrics,start,safe ? "clarification" : "grounding_fail");
         const field = output.input.missingFields[0];
         return reply("clarification",safe ? output.input.question : field === "batch" ? askBatch : words[field],{provider,missingFields:output.input.missingFields});
+      }
+      if (output.name === "submit_pricing_intent") {
+        const { target,maxIncreaseBs } = output.input;
+        const productIds = output.input.productIds.length ? output.input.productIds : current.pricing;
+        if (!productIds.length || productIds.some(id => !products.some(p => p.id === id))) {
+          log(metrics,start,"clarification");
+          return reply("clarification",words.dishes,{provider,missingFields:["dishes"]});
+        }
+        current.pricing = productIds;
+        if (target === null) {
+          const [keepBs,keepPct] = (["keepContributionBs","keepMarginPct"] as const).map(target => pricingScenarios(db,{productIds,target}));
+          log(metrics,start,"clarification");
+          return reply("clarification",pricingQuestion(current.language,keepBs,keepPct),{provider,missingFields:["target"]});
+        }
+        if (target === "maxIncreaseBs" && maxIncreaseBs === null) {
+          log(metrics,start,"clarification");
+          return reply("clarification",words.increase,{provider,missingFields:["maxIncrease"]});
+        }
+        const pricing = pricingScenarios(db,{productIds,target,maxIncreaseBs:maxIncreaseBs ?? undefined});
+        log(metrics,start,"intent");
+        return reply("pricing",explainPricing(current.language,pricing),{provider,pricing});
       }
       const input = output.input;
       if (!input.keepRecipes || !input.keepPrices) {

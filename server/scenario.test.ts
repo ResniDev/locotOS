@@ -178,6 +178,38 @@ test("assistant shares the calculator and carries confirmed fields into fallback
   expect(db.prepare("SELECT COUNT(*) FROM ai_runs WHERE outcome='grounding_fail'").pluck().get()).toBe(1);
 });
 
+test("price scenarios reproduce the margin table and never change menu prices", async () => {
+  await request("/quotes","manager",quote);
+  for (const sale of sales) await request("/sales","cashier",sale);
+  const dishes = ["PROD-01","PROD-02","PROD-03"];
+  const scenario = (body:object) => request("/pricing/scenarios","manager",body);
+  expect((await request("/pricing/scenarios","cashier",{productIds:dishes,target:"keepMarginPct"})).status).toBe(403);
+  const keepBs = (await scenario({productIds:dishes,target:"keepContributionBs"})).data;
+  expect(keepBs.rows.map((row: { price:number }) => row.price)).toEqual([29120000,36600000,22880000]);
+  expect(keepBs.rows[0].roundedPrice).toBe(29500000);
+  expect(keepBs).toMatchObject({batchLoss:16480000,recovery:16480000});
+  const keepPct = (await scenario({productIds:dishes,target:"keepMarginPct"})).data;
+  expect(keepPct.rows.map((row: { price:number }) => formatBs(row.price))).toEqual(["30.75","38.64","24.03"]);
+  expect(keepPct.rows.map((row: { marginTenthsPct:number; previousMarginTenthsPct:number }) => [row.previousMarginTenthsPct,row.marginTenthsPct]))
+    .toEqual([[593,593],[560,560],[566,566]]);
+  const capped = (await scenario({productIds:["PROD-03"],target:"maxIncreaseBs",maxIncreaseBs:"1"})).data;
+  expect(capped).toMatchObject({recovery:6000000,batchLoss:16480000});
+  expect((await scenario({productIds:["PROD-03"],target:"maxIncreaseBs"})).status).toBe(422);
+
+  const ask = (text:string,conversationId?:string) => request("/assistant/messages","manager",{text,conversationId});
+  model = () => ({name:"submit_pricing_intent",input:{locale:"es",productIds:["PROD-01"],target:null,maxIncreaseBs:null}});
+  const question = await ask("Quiero mantener mi margen del silpancho clásico");
+  expect(question.data).toMatchObject({kind:"clarification",missingFields:["target"]});
+  expect(question.data.message).toContain("16.60 Bs por plato (precio 29.12 Bs) o 59.3% (precio 30.75 Bs)");
+  model = () => ({name:"submit_pricing_intent",input:{locale:"es",productIds:[],target:"keepMarginPct",maxIncreaseBs:null}});
+  const percent = await ask("El porcentaje",question.data.conversationId);
+  expect(percent.data).toMatchObject({kind:"pricing",pricing:{target:"keepMarginPct",rows:[{productId:"PROD-01",price:30750877}]}});
+  model = () => ({name:"submit_pricing_intent",input:{locale:"es",productIds:["PROD-03"],target:"maxIncreaseBs",maxIncreaseBs:"1"}});
+  expect((await ask("Sube el trancapecho máximo 1 Bs")).data.message)
+    .toContain("se recuperan 6.00 Bs de los 16.48 Bs perdidos en el lote");
+  expect((await request("/menu","cashier")).data.products.map((p: { price:number }) => p.price)).toEqual([28000000,35000000,22000000,10000000,8000000]);
+});
+
 test("approval checks the version and stock increases exactly once on physical receipt", async () => {
   await request("/quotes","manager",quote);
   for (const sale of sales) await request("/sales","cashier",sale);

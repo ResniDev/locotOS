@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { formatBs, normalizeQuote } from "../shared/money.js";
-import type { Batch, PurchaseResult, Role, TicketStatus } from "../shared/contract.js";
+import type { Batch, PricingResult, PurchaseResult, Role, TicketStatus } from "../shared/contract.js";
 import { products, supplies } from "../shared/seed.js";
 import "./style.css";
 
@@ -306,6 +306,7 @@ type AssistantReply = {
   kind:string; conversationId:string; message:string; provider?:string;
   fields:{ orderNumbers:number[]|null; batch:Batch|null; budgetBs:string|null; endAboveMinimum:boolean|null };
   result?:Plan;
+  pricing?:PricingResult;
 };
 
 function Purchase({ inventory }: { inventory:Supply[] }) {
@@ -353,6 +354,7 @@ function Purchase({ inventory }: { inventory:Supply[] }) {
     }}><label>Asistente de compras<textarea required maxLength={10000} value={message} onChange={e=>setMessage(e.target.value)} placeholder="Repite esos tres pedidos con un presupuesto de 80 Bs."/></label>
       <button disabled={busy}>Enviar al asistente</button></form>
     {reply?.message && <p role="status">{reply.message}</p>}
+    {reply?.pricing && <PricingTable result={reply.pricing}/>}
     <form onSubmit={e => {
       e.preventDefault();
       void perform(async () => {
@@ -408,6 +410,36 @@ function Purchase({ inventory }: { inventory:Supply[] }) {
     </div>}
   </section>;
 }
+const tenths = (value:number) => (value / 10).toFixed(1) + "%";
+function PricingTable({ result }: { result:PricingResult }) {
+  return <><div className="scroll"><table><thead><tr><th>Plato</th><th>Precio actual</th><th>Costo actual</th><th>Precio sugerido</th><th>Redondeado</th><th>Contribución</th><th>Margen</th></tr></thead>
+    <tbody>{result.rows.map(row => <tr key={row.productId}><th>{products.find(p => p.id === row.productId)?.name}</th><td>{bs(row.currentPrice)}</td><td>{exactBs(row.cost)}</td>
+      <td>{exactBs(row.price)}</td><td>{bs(row.roundedPrice)}</td><td>{exactBs(row.contribution)}</td><td>{tenths(row.marginTenthsPct)}</td></tr>)}</tbody></table></div>
+    <p>Con los platos vendidos hoy se recuperan {bs(result.recovery)} de los {bs(result.batchLoss)} perdidos en el lote. Es una referencia: los precios del menú no cambian.</p></>;
+}
+
+function PricingPanel() {
+  const [target,setTarget] = useState<PricingResult["target"]>("keepContributionBs");
+  const [maxIncrease,setMaxIncrease] = useState("1");
+  const [result,setResult] = useState<PricingResult>();
+  const [error,setError] = useState("");
+  return <details><summary>Precio para recuperar el margen</summary>
+    <form onSubmit={async e => {
+      e.preventDefault(); setError("");
+      try {
+        setResult(await api<PricingResult>("/pricing/scenarios",{ productIds:["PROD-01","PROD-02","PROD-03"],target,
+          maxIncreaseBs:target === "maxIncreaseBs" ? maxIncrease : undefined }));
+      } catch (err) { setError(String(err)); }
+    }}><div className="fields">
+      <label>Objetivo<select value={target} onChange={e => setTarget(e.target.value as PricingResult["target"])}>
+        <option value="keepContributionBs">Mantener los Bs por plato</option><option value="keepMarginPct">Mantener el % de margen</option><option value="maxIncreaseBs">Subir como máximo</option></select></label>
+      {target === "maxIncreaseBs" && <label>Aumento máximo (Bs)<input type="number" min="0" step="0.01" required value={maxIncrease} onChange={e => setMaxIncrease(e.target.value)}/></label>}
+    </div><button>Calcular precios</button></form>
+    {error && <p role="alert">{error}</p>}
+    {result && <PricingTable result={result}/>}
+  </details>;
+}
+
 function Manager() {
   const { data,error,stale,refresh } = useResource<Summary>("/manager/summary");
   if (!data) return <p role="status">{error || "Cargando gerencia…"}</p>;
@@ -427,7 +459,8 @@ function Manager() {
     <section id="margins"><h2>Márgenes por producto</h2><div className="scroll"><table><thead><tr><th>Producto</th><th>Precio</th><th>Costo anterior → actual</th><th>Contribución anterior → actual</th><th>Margen anterior → actual</th></tr></thead>
       <tbody>{data.margins.map(m => <tr key={m.id}><th>{m.name}</th><td>{bs(m.price)}</td><td>{exactBs(m.previousCost)} → {exactBs(m.currentCost)}</td><td>{exactBs(m.price-m.previousCost)} → {exactBs(m.price-m.currentCost)}</td>
       <td>{percent(m.price,m.previousCost)} → {percent(m.price,m.currentCost)}</td></tr>)}</tbody></table></div>
-      <p>Contribución del lote a costo anterior {bs(data.live.revenue-data.previousBatchCost)} · A costo actual {bs(data.live.revenue-data.batchCost)} · Envases {bs(data.packagingCost)}</p></section>
+      <p>Contribución del lote a costo anterior {bs(data.live.revenue-data.previousBatchCost)} · A costo actual {bs(data.live.revenue-data.batchCost)} · Envases {bs(data.packagingCost)}</p>
+      <PricingPanel/></section>
     <Purchase inventory={data.inventory}/></>;
 }
 

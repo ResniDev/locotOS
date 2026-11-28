@@ -8,6 +8,7 @@ import { normalizeQuote } from "../shared/money.js";
 import { products, suppliers } from "../shared/seed.js";
 import { openDatabase, bumpVersion, stock, version, type Db } from "./db.js";
 import { batchFromOrders, calculatePurchase, requirements } from "./purchase.js";
+import { pricingScenarios, quoteCosts, recipeCost } from "./pricing.js";
 
 import { createQuoteCapture } from "./ai/quotes.js";
 import { createAssistant, type ProviderResult } from "./ai/assistant.js";
@@ -189,14 +190,7 @@ export function createApp(db: Db = openDatabase(), provider?: (prompt: string, c
   app.get("/api/manager/summary", c => {
     requireRole(c.get("role"),"manager");
     const summary = db.transaction(() => {
-      const inventory = stock(db);
-      const costs = new Map(inventory.map(s => [s.id,s.unitCost ?? 0]));
-      const latest = db.prepare<[], { id: string; supplyId: string; unitCost: number }>("SELECT q.id,q.supplyId,q.unitCost FROM quotes q WHERE q.source!='seed' AND q.rowid=(SELECT rowid FROM quotes WHERE supplyId=q.supplyId AND (source='seed' OR effectiveAt<=date('now','-4 hours')) ORDER BY effectiveAt DESC,rowid DESC LIMIT 1) ORDER BY q.rowid DESC LIMIT 1").get();
-      const previous = latest && db.prepare<[string,string], { unitCost: number }>("SELECT unitCost FROM quotes WHERE supplyId=? AND rowid!=(SELECT rowid FROM quotes WHERE id=?) AND (source='seed' OR effectiveAt<=date('now','-4 hours')) ORDER BY effectiveAt DESC,rowid DESC LIMIT 1").get(latest.supplyId,latest.id);
-      const oldCosts = new Map(costs);
-      if (latest && previous) oldCosts.set(latest.supplyId,previous.unitCost);
-      const recipeCost = (recipe: { supplyId:string; qty:number }[], values: Map<string,number>) =>
-        recipe.reduce((sum,line) => sum + line.qty * values.get(line.supplyId)!,0);
+      const { inventory,current:costs,before:oldCosts } = quoteCosts(db);
       const sales = db.prepare<[],number>("SELECT number FROM sales ORDER BY number").pluck().all();
       const live = db.prepare("SELECT COUNT(*) orderCount,COALESCE(SUM(total),0) revenue,COALESCE(SUM(total-cost),0) contribution FROM sales").get();
       const batch = batchFromOrders(db,sales);
@@ -215,6 +209,11 @@ export function createApp(db: Db = openDatabase(), provider?: (prompt: string, c
       };
     })();
     return c.json(summary);
+  });
+
+  app.post("/api/pricing/scenarios", async c => {
+    requireRole(c.get("role"),"manager");
+    return c.json(contract.pricingResult.parse(pricingScenarios(db,contract.pricingRequest.parse(await json(c.req)))));
   });
 
   app.get("/api/quotes", c => {
